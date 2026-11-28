@@ -1,5 +1,13 @@
 # 更新日志
 
+## v3.0.2 (2026-11-29)
+
+- 补回 v2.11 旧版 `novelai` / `starbride` 配置自动迁移，并在 `_conf_schema.json` 中以 `invisible: true` 保留旧字段定义，防止升级时被 AstrBot 配置校验提前剥离；同时优化设置页渠道与画风槽位文案。
+- 修复 `image_prompt_spec.txt` 相对路径加载问题，缺省文件缺失时不报异常且不拼接空规范前缀；修复模型与 `call_mode == "novelai"` 旧值归一化。
+- 加固 NovelAI `/ai/` 请求与响应校验：补充付费前尺寸/步数/提示词/参考图边界检查、限制参考图字节数与像素数，以及流式校验并解压图片 ZIP（防 ZIP 炸弹与魔数绕过）；法典翻译参考提示补充同名去重（优先保留锁定卷）。
+- 增强陪伴联动接口：新增 `edit_source` 纯编辑任务自动走图生图（`img2img`）与 64 倍数尺寸匹配、结构化错误分类（区分可重试与计费风险错误）及通过 `event.set_extra` 透传生成图元数据。
+- 新增直连模式（`direct`）按优先级多站点故障转移开关与站点表：仅在 `connect_failed`、HTTP 4xx/5xx、`web_job_failed` 等明确未计费失败时自动切换备选站点，超时及 2xx 后异常绝不切站，避免重复扣费。
+
 ## v3.0.1 (2026-11-27)
 
 - 修复 openai 双渠道生图在渠道原样透传 NovelAI 官方二进制 ZIP 响应（如星渊 `/ai/generate-image`）时抛 `UnicodeDecodeError` 的问题：改为二进制读取后按 `PK\x03\x04` 魔数嗅探，ZIP 解包提取其中 PNG/JPEG 图片（过滤 metadata 等非图片条目），JSON 渠道流程不变，两路统一走既有归档与用量统计；HTTP 错误正文改用容错解码，日志不再因二进制正文二次报错。

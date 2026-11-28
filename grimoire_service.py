@@ -307,7 +307,7 @@ def build_grimoire_translation_hint(
     cur = conn.cursor()
 
     matched_rows = []
-    seen_ids = set()
+    seen_titles = set()
 
     placeholders = ", ".join("?" for _ in allowed_vers)
     rows = cur.execute(
@@ -317,18 +317,19 @@ def build_grimoire_translation_hint(
         WHERE model_ver IN ({placeholders})
           AND length(title) BETWEEN 2 AND 14
           AND instr(?, title) > 0
-        ORDER BY length(title) DESC, id ASC
+        ORDER BY length(title) DESC,
+            CASE WHEN model_ver = ? THEN 0 ELSE 1 END, id ASC
         LIMIT 12
         """,
-        (*allowed_vers, text),
+        (*allowed_vers, text, locked_ver),
     ).fetchall()
 
     for r in rows:
         t = r["title"]
         if t in ("其他", "杂项", "正面", "侧面", "背面", "室内", "室外", "日常", "内衣", "泳装", "睡衣"):
             continue
-        if r["id"] not in seen_ids:
-            seen_ids.add(r["id"])
+        if t not in seen_titles:
+            seen_titles.add(t)
             matched_rows.append(r)
             if len(matched_rows) >= max_matches:
                 break

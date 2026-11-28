@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import math
 import mimetypes
 import re
 import shutil
@@ -56,6 +57,12 @@ if __package__:
     from .pricing import (
         effective_steps as effective_transport_steps,
     )
+    from .site_failover import (
+        build_site,
+        describe_site,
+        enabled_sites,
+        switch_decision,
+    )
     from .prompt_processing import (
         TRANSLATE_MODE_AUTO,
         TRANSLATE_MODE_OFF,
@@ -110,6 +117,12 @@ else:
     from pricing import (
         effective_steps as effective_transport_steps,
     )
+    from site_failover import (
+        build_site,
+        describe_site,
+        enabled_sites,
+        switch_decision,
+    )
     from prompt_processing import (
         TRANSLATE_MODE_AUTO,
         TRANSLATE_MODE_OFF,
@@ -149,17 +162,24 @@ TRANSLATE_GATED_KEYS = (
     "outfit_cache_ttl_seconds",
 )
 
-_IMAGE_PROMPT_SPEC_PATH = Path(__file__).resolve().parents[1] / "image_prompt_spec.txt"
+_IMAGE_PROMPT_SPEC_PATH = Path(__file__).resolve().parent / "image_prompt_spec.txt"
 
 
-def _load_image_prompt_spec() -> str:
-    """Load the verbatim image prompt specification shared by image workflows.
+def _load_image_prompt_spec(path: Path | None = None) -> str:
+    """Load the optional image prompt specification bundled with the plugin.
+
+    Args:
+        path: Optional override path for tests.
 
     Returns:
-        The specification text, or an empty string when the bundled resource is unavailable.
+        The specification text, or an empty string when the optional file is
+        absent or unreadable.
     """
+    spec_path = path if path is not None else _IMAGE_PROMPT_SPEC_PATH
+    if not spec_path.is_file():
+        return ""
     try:
-        return _IMAGE_PROMPT_SPEC_PATH.read_text(encoding="utf-8").strip()
+        return spec_path.read_text(encoding="utf-8").strip()
     except OSError as exc:
         logger.warning(f"{LOG_TAG} image prompt spec unavailable: {exc}")
         return ""
@@ -241,8 +261,8 @@ TRIAL_MAX_USES = 3
 
 # 自然语言 → SD/NAI 标签风格提示词 的转译系统提示
 TRANSLATE_SYSTEM_PROMPT = (
-    f"{IMAGE_PROMPT_SPEC}\n\n"
-    "You translate natural-language descriptions into compact, comma-separated "
+    (f"{IMAGE_PROMPT_SPEC}\n\n" if IMAGE_PROMPT_SPEC else "")
+    + "You translate natural-language descriptions into compact, comma-separated "
     "Stable Diffusion / NovelAI prompt tags. Output ONLY the tags — no "
     "explanations, no markdown, no thinking block, no labels, no preamble.\n"
     "\n"
@@ -512,6 +532,7 @@ def _format_generate_error(reason: str) -> str:
         "empty_response": "📭 上游返回 200 但内容为空，可能是接口限流或临时异常。",
         "invalid_response": "📭 上游响应不是有效 JSON，请检查接口地址是否正确或查看日志。",
         "no_reference_image": "🖼 该操作需要输入一张源图片（参考图/待处理图），请先提供图片。",
+        "connect_failed": "🔌 无法连接生图站点，请检查站点地址或网络。",
         "exception": "💥 生图过程发生未捕获异常，请查看 AstrBot 日志获取详情。",
     }
     # 精确匹配
@@ -673,6 +694,284 @@ def migrate_legacy_translate_config(config: dict) -> str | None:
     return None
 
 
+_LEGACY_STARBRIDE_DEFAULT_URL = "https://api.almoons.xyz"
+_LEGACY_OFFICIAL_DEFAULT_URL = "https://image.novelai.net"
+_LEGACY_NOVELAI_SIZE_TO_TIER = {
+    "832x1216": "竖图",
+    "1216x832": "横图",
+    "1024x1024": "方图",
+    "1088x1920": "2K竖图",
+    "1920x1088": "2K横图",
+    "1472x1472": "2K方图",
+}
+
+
+def _coerce_bounded_float(
+    value: Any, *, min_value: float, max_value: float
+) -> float | None:
+    """Parse a finite non-boolean float within [min_value, max_value]."""
+    if isinstance(value, bool) or value in (None, ""):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(parsed) or parsed < min_value or parsed > max_value:
+        return None
+    return round(parsed, 2)
+
+
+def _coerce_legacy_seed(value: Any) -> int | None:
+    """Parse a v2.11.x novelai_seed value; values < -1 act as unset sentinels."""
+    if isinstance(value, bool) or value in (None, ""):
+        return None
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed >= -1 else None
+
+
+def migrate_v2_novelai_config(config: dict) -> dict[str, Any]:
+    """Migrate v2.10/v2.11 Starbridge/Starbride/NovelAI settings into v3.0 once.
+
+    Preserves user-selected credentials, active channel, model, image size, and
+    reference parameters (e.g., ``director`` / ``0.75``) when upgrading from
+    ``call_mode == "novelai"`` without overwriting later manual edits on reload.
+
+    Args:
+        config: Plugin configuration mapping, updated in place when migrated.
+
+    Returns:
+        A dictionary of updated configuration keys to persist, or ``{}`` when no
+        migration was needed.
+    """
+    raw_mode = str(config.get("call_mode") or "").strip()
+    try:
+        cred_ver = int(config.get("_api_credentials_version") or 0)
+    except (TypeError, ValueError):
+        cred_ver = 0
+
+    novelai_service = str(config.get("novelai_service") or "").strip().casefold()
+    starbride_url = str(config.get("starbride_api_base_url") or "").strip()
+    starbride_key = str(config.get("starbride_api_key") or "").strip()
+    official_url = str(config.get("novelai_official_api_base_url") or "").strip()
+    official_key = str(config.get("novelai_official_api_key") or "").strip()
+    starbridge_url = str(config.get("starbridge_api_base_url") or "").strip()
+    starbridge_key = str(config.get("starbridge_api_key") or "").strip()
+    primary_url = str(config.get("openai_api_base_url") or "").strip()
+    primary_key = str(config.get("openai_api_key") or "").strip()
+    backup_url = str(config.get("openai_backup_base_url") or "").strip()
+    backup_key = str(config.get("openai_backup_key") or "").strip()
+    direct_key = str(config.get("image_gen_key") or "").strip()
+
+    is_legacy_novelai_mode = raw_mode == "novelai"
+    has_unmigrated_v211_key = bool(starbride_key or official_key)
+    needs_recovery_from_v300_reset = (
+        cred_ver >= 2
+        and raw_mode == "direct"
+        and not direct_key
+        and not primary_url
+        and not primary_key
+        and not backup_url
+        and not backup_key
+        and has_unmigrated_v211_key
+    )
+    if (
+        cred_ver >= 2
+        and not is_legacy_novelai_mode
+        and not needs_recovery_from_v300_reset
+    ):
+        return {}
+
+    updates: dict[str, Any] = {}
+    prefer_novelai = is_legacy_novelai_mode or needs_recovery_from_v300_reset
+
+    starbride_effective_url = starbride_url or (
+        _LEGACY_STARBRIDE_DEFAULT_URL
+        if (starbride_key or (prefer_novelai and novelai_service != "official"))
+        else ""
+    )
+    starbride_configured = bool(starbride_key) or (
+        bool(starbride_url)
+        and (
+            (prefer_novelai and novelai_service != "official")
+            or starbride_url.rstrip("/") != _LEGACY_STARBRIDE_DEFAULT_URL
+        )
+    )
+
+    official_effective_url = official_url or (
+        _LEGACY_OFFICIAL_DEFAULT_URL
+        if (official_key or (prefer_novelai and novelai_service == "official"))
+        else ""
+    )
+    official_configured = bool(official_key) or (
+        bool(official_url)
+        and (
+            (prefer_novelai and novelai_service == "official")
+            or official_url.rstrip("/") != _LEGACY_OFFICIAL_DEFAULT_URL
+        )
+    )
+
+    starbridge_configured = bool(starbridge_url or starbridge_key)
+
+    legacy_candidates: list[tuple[str, str, str]] = []
+    if novelai_service == "official":
+        if official_configured:
+            legacy_candidates.append(
+                ("official", official_effective_url, official_key)
+            )
+        if starbride_configured:
+            legacy_candidates.append(
+                ("starbride", starbride_effective_url, starbride_key)
+            )
+    else:
+        if starbride_configured:
+            legacy_candidates.append(
+                ("starbride", starbride_effective_url, starbride_key)
+            )
+        if official_configured:
+            legacy_candidates.append(
+                ("official", official_effective_url, official_key)
+            )
+    if starbridge_configured:
+        legacy_candidates.append(("starbridge", starbridge_url, starbridge_key))
+
+    active_slot_for_novelai: str | None = None
+    migrated_sources: set[str] = set()
+    for source_kind, cand_url, cand_key in legacy_candidates:
+        cand_sig = (cand_url.rstrip("/"), cand_key)
+        if (primary_url.rstrip("/"), primary_key) == cand_sig and (
+            primary_url or primary_key
+        ):
+            migrated_sources.add(source_kind)
+            if active_slot_for_novelai is None and source_kind in (
+                "starbride",
+                "official",
+            ):
+                active_slot_for_novelai = "primary"
+            continue
+        if (backup_url.rstrip("/"), backup_key) == cand_sig and (
+            backup_url or backup_key
+        ):
+            migrated_sources.add(source_kind)
+            if active_slot_for_novelai is None and source_kind in (
+                "starbride",
+                "official",
+            ):
+                active_slot_for_novelai = "backup"
+            continue
+        if not primary_url and not primary_key:
+            primary_url, primary_key = cand_url, cand_key
+            updates["openai_api_base_url"] = cand_url
+            updates["openai_api_key"] = cand_key
+            migrated_sources.add(source_kind)
+            if active_slot_for_novelai is None and source_kind in (
+                "starbride",
+                "official",
+            ):
+                active_slot_for_novelai = "primary"
+        elif not backup_url and not backup_key:
+            backup_url, backup_key = cand_url, cand_key
+            updates["openai_backup_base_url"] = cand_url
+            updates["openai_backup_key"] = cand_key
+            migrated_sources.add(source_kind)
+            if active_slot_for_novelai is None and source_kind in (
+                "starbride",
+                "official",
+            ):
+                active_slot_for_novelai = "backup"
+
+    if (starbridge_url or starbridge_key) and (
+        "starbridge" in migrated_sources or not starbridge_key
+    ):
+        updates["starbridge_api_base_url"] = ""
+        updates["starbridge_api_key"] = ""
+    elif starbridge_key and "starbridge" not in migrated_sources:
+        logger.warning(
+            f"{LOG_TAG} [init] 渠道 1/2 均已被占用，旧 starbridge 凭据未迁移，仍保留在 starbridge_api_*"
+        )
+    if (starbride_url or starbride_key) and (
+        "starbride" in migrated_sources or not starbride_key
+    ):
+        updates["starbride_api_base_url"] = ""
+        updates["starbride_api_key"] = ""
+    elif starbride_key and "starbride" not in migrated_sources:
+        logger.warning(
+            f"{LOG_TAG} [init] 渠道 1/2 均已被占用，旧 starbride 凭据未迁移，仍保留在 starbride_api_*"
+        )
+    if (official_url or official_key) and (
+        "official" in migrated_sources or not official_key
+    ):
+        updates["novelai_official_api_base_url"] = ""
+        updates["novelai_official_api_key"] = ""
+    elif official_key and "official" not in migrated_sources:
+        logger.warning(
+            f"{LOG_TAG} [init] 渠道 1/2 均已被占用，旧 official 凭据未迁移，仍保留在 novelai_official_api_*"
+        )
+
+    if prefer_novelai:
+        updates["call_mode"] = "openai"
+        if active_slot_for_novelai in ("primary", "backup"):
+            updates["openai_active_channel"] = active_slot_for_novelai
+
+        legacy_model = str(config.get("novelai_api_model") or "").strip()
+        if legacy_model in OPENAI_COMPATIBLE_MODELS:
+            updates["openai_api_model"] = legacy_model
+
+        legacy_ref_mode = (
+            str(config.get("novelai_reference_mode") or "").strip().casefold()
+        )
+        if legacy_ref_mode in ("img2img", "vibe", "director"):
+            updates["openai_reference_mode"] = legacy_ref_mode
+
+        legacy_caption = str(config.get("novelai_director_caption") or "").strip()
+        if legacy_caption in OPENAI_DIRECTOR_CAPTIONS:
+            updates["openai_director_caption"] = legacy_caption
+
+        vibe_strength = _coerce_bounded_float(
+            config.get("novelai_vibe_strength"), min_value=0.0, max_value=1.0
+        )
+        if vibe_strength is not None:
+            updates["openai_vibe_strength"] = vibe_strength
+
+        director_strength = _coerce_bounded_float(
+            config.get("novelai_director_strength"), min_value=0.0, max_value=5.0
+        )
+        if director_strength is not None:
+            updates["openai_director_strength"] = director_strength
+
+        director_secondary = _coerce_bounded_float(
+            config.get("novelai_director_secondary_strength"),
+            min_value=0.0,
+            max_value=1.0,
+        )
+        if director_secondary is not None:
+            updates["openai_director_secondary_strength"] = director_secondary
+
+        if "novelai_director_fallback_images" in config:
+            raw_fb = config.get("novelai_director_fallback_images")
+            if isinstance(raw_fb, str):
+                raw_fb = [raw_fb]
+            if isinstance(raw_fb, list):
+                cleaned_fb = [str(p).strip() for p in raw_fb if str(p or "").strip()]
+                if cleaned_fb or prefer_novelai:
+                    updates["openai_director_fallback_images"] = cleaned_fb
+
+        legacy_seed = _coerce_legacy_seed(config.get("novelai_seed"))
+        if legacy_seed is not None:
+            updates["openai_seed"] = legacy_seed
+
+        legacy_size = str(config.get("novelai_image_size") or "").strip().casefold()
+        mapped_tier = _LEGACY_NOVELAI_SIZE_TO_TIER.get(legacy_size)
+        if mapped_tier:
+            updates["image_size"] = mapped_tier
+
+    updates["_api_credentials_version"] = 2
+    config.update(updates)
+    return updates
+
+
 def migrate_invalid_call_mode(config: dict) -> str | None:
     """Repair invalid modes without overriding a configured native endpoint.
 
@@ -684,14 +983,23 @@ def migrate_invalid_call_mode(config: dict) -> str | None:
         credentials keep their selected mode even when its address is empty.
     """
     mode = str(config.get("call_mode") or "").strip()
+    if mode == "novelai":
+        config["call_mode"] = "openai"
+        return "openai"
     base_url = (
         config.get("openai_api_base_url")
         or config.get("openai_backup_base_url")
         or config.get("starbridge_api_base_url")
+        or config.get("starbride_api_base_url")
+    )
+    has_legacy_credentials = bool(
+        str(config.get("starbride_api_key") or "").strip()
+        or str(config.get("novelai_official_api_key") or "").strip()
     )
     if (
         mode == "openai"
         and not str(base_url or "").strip()
+        and not has_legacy_credentials
         and not config.get("_api_credentials_version")
     ):
         config["call_mode"] = "direct"
@@ -719,6 +1027,10 @@ class NAIGenerateImagePlugin(Star):
             config.get("base_url") or IMAGE_GEN_BASE_URL_DEFAULT
         ).strip() or IMAGE_GEN_BASE_URL_DEFAULT
         self.image_gen_key: str = (config.get("image_gen_key") or "").strip()
+        self.enable_direct_failover: bool = bool(
+            config.get("enable_direct_failover", False)
+        )
+        self._direct_failover_sites_raw = config.get("direct_failover_sites")
         self.image_style: str = (
             normalize_image_style(config.get("image_style")) or "vertical"
         )
@@ -796,40 +1108,15 @@ class NAIGenerateImagePlugin(Star):
         self.enable_template: bool = bool(config.get("enable_template", True))
         self.character_preset: str = (config.get("character_preset") or "").strip()
         # 调用模式：direct（传统 GET nai.sta1n.cn）/ openai（第三方 NovelAI 官方 /ai/ 协议）。
-        # 原有适配星渊站的 OpenAI 兼容格式已取消；若旧配置里把地址和密钥保存在
-        # starbridge_api_* 中，启动时一次性合并回 openai_api_*，并默认开启画廊保存。
+        # 兼容 v2.10/v2.11 的 starbridge_api_* / starbride_api_* / novelai_* 配置，
+        # 启动时一次性无损迁移回 openai_*，并默认开启画廊保存。
+        credential_updates: dict[str, Any] = migrate_v2_novelai_config(config)
+        if "image_size" in credential_updates:
+            self.image_size = (
+                normalize_image_size(config.get("image_size")) or self.image_size
+            )
         healed_call_mode = migrate_invalid_call_mode(config)
         self.openai_api_profile: str = "starbridge"
-        credential_updates: dict[str, Any] = {}
-        starbridge_url = str(config.get("starbridge_api_base_url") or "").strip()
-        starbridge_key = str(config.get("starbridge_api_key") or "").strip()
-        if int(config.get("_api_credentials_version") or 0) < 2:
-            if starbridge_url or starbridge_key:
-                primary_url = str(config.get("openai_api_base_url") or "").strip()
-                primary_key = str(config.get("openai_api_key") or "").strip()
-                backup_url = str(config.get("openai_backup_base_url") or "").strip()
-                backup_key = str(config.get("openai_backup_key") or "").strip()
-                if not primary_url and not primary_key:
-                    credential_updates.update(
-                        openai_api_base_url=starbridge_url,
-                        openai_api_key=starbridge_key,
-                        starbridge_api_base_url="",
-                        starbridge_api_key="",
-                    )
-                elif not backup_url and not backup_key:
-                    credential_updates.update(
-                        openai_backup_base_url=starbridge_url,
-                        openai_backup_key=starbridge_key,
-                        starbridge_api_base_url="",
-                        starbridge_api_key="",
-                    )
-                else:
-                    credential_updates.update(
-                        starbridge_api_base_url="",
-                        starbridge_api_key="",
-                    )
-            credential_updates["_api_credentials_version"] = 2
-            config.update(credential_updates)
         if not config.get("_gallery_defaults_version"):
             credential_updates.update(
                 save_image_history=True,
@@ -877,13 +1164,9 @@ class NAIGenerateImagePlugin(Star):
         )
         self.openai_api_name: str = str(config.get("openai_api_name") or "").strip()
         self.openai_primary_base_url: str = (
-            (config.get("openai_api_base_url") or starbridge_url or "")
-            .strip()
-            .rstrip("/")
+            str(config.get("openai_api_base_url") or "").strip().rstrip("/")
         )
-        self.openai_primary_key: str = (
-            config.get("openai_api_key") or starbridge_key or ""
-        ).strip()
+        self.openai_primary_key: str = str(config.get("openai_api_key") or "").strip()
         self.openai_backup_name: str = str(
             config.get("openai_backup_name") or ""
         ).strip()
@@ -1571,7 +1854,7 @@ class NAIGenerateImagePlugin(Star):
                 host = ""
             if "syuan" in host:
                 return "星渊"
-            if "almoon" in host:
+            if "almoon" in host or "starbridge" in host:
                 return "星桥"
             if host:
                 return host
@@ -2782,6 +3065,59 @@ class NAIGenerateImagePlugin(Star):
             logger.info(f"{LOG_TAG} [openai_generate] 尺寸校正: {size} -> {normalized}")
         return normalized
 
+    def _direct_failover_candidates(self) -> list[dict[str, Any]]:
+        """返回直连模式依次尝试的站点序列。
+
+        未开启 ``enable_direct_failover`` 或备用列表为空时，仅返回当前插件配置的
+        单站点；开启且有备用站点时，若列表里尚未包含当前 ``self.base_url``，
+        会把当前配置作为主站排在首位先尝试，再按优先级依次尝试备用站。
+        """
+
+        plugin_url = str(getattr(self, "base_url", "") or "").strip().rstrip("/")
+        plugin_key = str(getattr(self, "image_gen_key", "") or "").strip()
+        current_site = build_site(
+            "当前配置",
+            "direct",
+            plugin_url,
+            api_key=plugin_key,
+            priority=0,
+        )
+        if not current_site:
+            current_site = {
+                "name": "当前配置",
+                "mode": "direct",
+                "base_url": plugin_url,
+                "api_key": plugin_key,
+                "effective_order": 1,
+                "priority": 0,
+            }
+        current_site["_is_current"] = True
+
+        if not getattr(self, "enable_direct_failover", False):
+            return [current_site]
+
+        raw_sites = getattr(self, "_direct_failover_sites_raw", None)
+        if not isinstance(raw_sites, list):
+            return [current_site]
+        normalized_inputs = [
+            {**item, "mode": "direct"}
+            for item in raw_sites
+            if isinstance(item, dict)
+        ]
+        extras = enabled_sites(normalized_inputs, mode="direct")
+        if not extras:
+            return [current_site]
+
+        current_norm = plugin_url.casefold()
+        has_current = any(
+            str(site.get("base_url") or "").rstrip("/").casefold() == current_norm
+            for site in extras
+        )
+        candidates = list(extras) if has_current else [current_site, *extras]
+        for idx, site in enumerate(candidates, start=1):
+            site["effective_order"] = idx
+        return candidates
+
     def _openai_prompt(
         self,
         prompt: str,
@@ -2900,6 +3236,7 @@ class NAIGenerateImagePlugin(Star):
         director_captions: Sequence[str] | None = None,
         characters: Sequence[tuple[str, float, float]] | None = None,
         channel: str | None = None,
+        allow_fallback_references: bool = True,
     ) -> tuple[list[bytes], str]:
         """官方 /ai/ 协议生图（文生图 / 图生图 / 参考图 / 图片处理），支持主备渠道切换。"""
         import json
@@ -2962,9 +3299,9 @@ class NAIGenerateImagePlugin(Star):
         if (is_director or ref_mode == "director") and not ref_bytes_list:
             # 兜底参考图：director 模式且请求未带图时（聊天指令/陪伴联动），
             # 按设置里的文件顺序全部启用直至上限；director-tools 仍需显式
-            # 提供待处理图。设置页上传的文件存的是相对插件数据目录的路径，
-            # 绝对路径（用户手填）则原样使用。
-            if not is_director:
+            # 提供待处理图。请求显式禁用兜底（如纯风景/纯改图）时跳过注入。
+            # 设置页上传的文件存的是相对插件数据目录的路径，绝对路径原样使用。
+            if not is_director and allow_fallback_references:
                 _data_dir = StarTools.get_data_dir(PLUGIN_NAME)
                 for _fb_path in self.openai_director_fallback_images:
                     if len(ref_bytes_list) >= OPENAI_MAX_REFERENCE_IMAGES:
@@ -2991,6 +3328,10 @@ class NAIGenerateImagePlugin(Star):
                         f"{LOG_TAG} [openai_generate] 精准参考模式未带参考图且"
                         "未配置兜底参考图，回退纯文生图"
                     )
+            elif not is_director:
+                logger.info(
+                    f"{LOG_TAG} [openai_generate] 请求已禁用兜底参考图，直接走纯文生图"
+                )
             if not ref_bytes_list and is_director:
                 return [], "no_reference_image"
 
@@ -3436,6 +3777,11 @@ class NAIGenerateImagePlugin(Star):
             if raw[:4] == ZIP_MAGIC:
                 try:
                     images = extract_zip_images(raw)
+                except StarbridgeError as exc:
+                    logger.warning(
+                        f"{LOG_TAG} [openai_generate] 渠道 {cand_name} ZIP 解包失败: {exc}"
+                    )
+                    return [], f"starbridge | {exc}"
                 except Exception as exc:
                     logger.warning(
                         f"{LOG_TAG} [openai_generate] 渠道 {cand_name} ZIP 解包失败: "
@@ -5233,6 +5579,7 @@ class NAIGenerateImagePlugin(Star):
         negative: str,
         model: str,
         token: str | None = None,
+        base_url: str | None = None,
     ) -> tuple[bytes | None, str]:
         """经任务接口（POST /api/web/jobs）提交生图并轮询取回图片。
 
@@ -5241,11 +5588,16 @@ class NAIGenerateImagePlugin(Star):
         基础档价格。token 经 POST body 与轮询请求头（x-user-token）传递，
         不出现在 URL 中。
 
+        Args:
+            base_url: 站点地址；留 None 时使用插件配置的 ``self.base_url``，
+                故障转移逐个站点尝试时由调用方显式传入。
+
         Returns:
             (img_bytes_or_None, reason)
             reason 额外取值:
             "web_jobs_unavailable"（上游无任务接口，调用方可回退 GET 直链）、
-            "web_job_failed"（任务失败，点数已退回）。
+            "web_job_failed"（任务失败，点数已退回）、
+            "connect_failed"（提交阶段连接失败，未扣费可安全换站）。
         """
         _token = token or self.image_gen_key
         if not _token:
@@ -5253,7 +5605,7 @@ class NAIGenerateImagePlugin(Star):
         if not self._session:
             return None, "no_session"
 
-        base = self.base_url.rstrip("/")
+        base = (base_url or self.base_url).rstrip("/")
         # 步数钳制到任务接口上限 50，与上游 clamp 行为一致。
         _steps = max(1, min(int(steps), WEB_JOB_STEPS_MAX))
         payload = {
@@ -5321,6 +5673,10 @@ class NAIGenerateImagePlugin(Star):
         except asyncio.TimeoutError:
             logger.warning(f"{LOG_TAG} [web_job] 提交超时 (>{WEB_JOB_SUBMIT_TIMEOUT}s)")
             return None, "timeout"
+        except aiohttp.ClientConnectorError as e:
+            # 提交阶段连接失败：请求未到达上游，未扣费可安全换站。
+            logger.warning(f"{LOG_TAG} [web_job] 提交连接失败: {e!r}")
+            return None, "connect_failed"
         except Exception as e:
             logger.warning(f"{LOG_TAG} [web_job] 提交异常: {e!r}")
             return None, "exception"
@@ -5463,21 +5819,27 @@ class NAIGenerateImagePlugin(Star):
 
         Returns:
             (img_bytes_or_None, reason)
-            reason 取值: "ok" / "no_token" / "no_session" /
+            reason 取值: "ok" / "no_token" / "no_session" / "connect_failed" /
                         "timeout" / "http_4xx" / "http_5xx" / "http_other" /
                         "empty_response" / "invalid_response" /
                         "web_job_failed" / "exception"
 
         生图通道固定为任务接口优先（1-50 步，按步数档位计价，失败退点），
         上游无任务接口（404，旧版自建 Nai2API）时自动回退 GET 直链
-        （>28 步按 28 路由，基础档计价）。
+        （>28 步按 28 路由，基础档计价）。启用直连故障转移时按站点优先级
+        在未出图且未计费的前提下切换。
         """
-        if not self.image_gen_key:
-            logger.warning(f"{LOG_TAG} [generate] 跳过：token 未配置")
-            return None, "no_token"
         if not self._session:
             logger.warning(f"{LOG_TAG} [generate] 跳过：session 未初始化")
             return None, "no_session"
+
+        sites = self._direct_failover_candidates()
+        plugin_token = str(getattr(self, "image_gen_key", "") or "").strip()
+        if not any(
+            str(site.get("api_key") or "").strip() or plugin_token for site in sites
+        ):
+            logger.warning(f"{LOG_TAG} [generate] 跳过：token 未配置")
+            return None, "no_token"
 
         # 在局部变量中合并单次覆盖，不修改实例配置，后续请求仍使用原设置。
         # 所有数值参数在入口处统一收敛到上游有效范围，避免面板/指令/API
@@ -5570,17 +5932,93 @@ class NAIGenerateImagePlugin(Star):
         # 直连通道固定为任务接口（/api/web/jobs）优先：支持 1-50 步、
         # 按「步数 × 画质」档位计价、失败退点；上游无该接口（404，自建
         # 旧版 Nai2API）时自动回退 GET 直链（>28 步按 28 路由、基础档计价）。
+        # 站点故障转移只包住「请求发送」这一段：提示词转译与成功后的归档、
+        # 记账都只执行一次，避免换站导致重复调用 LLM 或重复计费记账。
+        last_reason = "no_token"
+        for index, site in enumerate(sites):
+            remaining = len(sites) - index - 1
+            if len(sites) > 1:
+                logger.info(
+                    f"{LOG_TAG} [generate] 站点 {index + 1}/{len(sites)} | "
+                    f"{describe_site(site)}"
+                )
+            img_bytes, reason = await self._generate_one_on_site(
+                site,
+                full_prompt,
+                artists,
+                size,
+                generation_parameters=generation_parameters,
+                steps=_steps,
+                scale=_scale,
+                cfg=_cfg,
+                sampler=_sampler,
+                noise_schedule=_noise,
+                negative=_negative,
+                model=_model,
+                style=style,
+            )
+            if reason == "ok":
+                return img_bytes, reason
+            last_reason = reason
+            should_switch, detail = switch_decision(reason, remaining)
+            if not should_switch:
+                if len(sites) > 1:
+                    logger.warning(
+                        f"{LOG_TAG} [generate] 站点 {site.get('name', '')} "
+                        f"失败后不换站 | {detail}"
+                    )
+                break
+            logger.warning(
+                f"{LOG_TAG} [generate] 站点 {site.get('name', '')} 失败，"
+                f"切换到下一站点 | {detail}"
+            )
+            # 换站前复位，避免上一个站点的步数/计费口径污染下一站。
+            generation_parameters["steps"] = _steps
+        return None, last_reason
+
+    async def _generate_one_on_site(
+        self,
+        site: dict[str, Any],
+        full_prompt: str,
+        artists: str,
+        size: str,
+        *,
+        generation_parameters: dict[str, Any],
+        steps: int,
+        scale: float,
+        cfg: float,
+        sampler: str,
+        noise_schedule: str,
+        negative: str,
+        model: str,
+        style: str,
+    ) -> tuple[bytes | None, str]:
+        """在指定直连站点上完成一次生图（任务接口优先，GET 直链兜底）。"""
+
+        site_base = str(
+            site.get("base_url") or getattr(self, "base_url", "") or ""
+        ).rstrip("/")
+        site_token = (
+            str(site.get("api_key") or "").strip()
+            or str(getattr(self, "image_gen_key", "") or "").strip()
+        )
+        if not site_token:
+            logger.warning(f"{LOG_TAG} [generate] 跳过：站点未配置 token")
+            return None, "no_token"
+        _steps = steps
         web_img, web_reason = await self._submit_web_job(
             full_prompt,
             artists,
             size,
             steps=_steps,
-            scale=_scale,
-            cfg=_cfg,
-            sampler=_sampler,
-            noise_schedule=_noise,
-            negative=_negative,
-            model=_model,
+            scale=scale,
+            cfg=cfg,
+            sampler=sampler,
+            noise_schedule=noise_schedule,
+            negative=negative,
+            model=model,
+            token=site_token,
+            base_url=site_base,
         )
         if web_img is not None:
             generation_parameters["steps"] = effective_transport_steps(
@@ -5588,7 +6026,7 @@ class NAIGenerateImagePlugin(Star):
             )
             generation_parameters["transport"] = "web_jobs"
             generation_parameters["estimated_cost"] = web_job_generation_cost(
-                size, _model, _steps
+                size, model, _steps
             )
             await self._archive_generated_image(web_img, generation_parameters)
             await self._record_usage_from_parameters(generation_parameters)
@@ -5606,22 +6044,22 @@ class NAIGenerateImagePlugin(Star):
         generation_parameters["steps"] = _steps
 
         url = (
-            f"{self.base_url.rstrip('/')}/generate"
+            f"{site_base}/generate"
             f"?tag={quote(full_prompt)}"
-            f"&token={self.image_gen_key}"
-            f"&model={quote(_model)}"
+            f"&token={site_token}"
+            f"&model={quote(model)}"
             f"&artist={quote(artists)}"
             f"&size={quote(size)}"
             f"&steps={_steps}"
-            f"&scale={_scale}"
-            f"&cfg={_cfg}"
-            f"&sampler={quote(_sampler)}"
-            f"&negative={quote(_negative)}"
+            f"&scale={scale}"
+            f"&cfg={cfg}"
+            f"&sampler={quote(sampler)}"
+            f"&negative={quote(negative)}"
             f"&nocache=1"
-            f"&noise_schedule={quote(_noise)}"
+            f"&noise_schedule={quote(noise_schedule)}"
         )
         # 脱敏：日志中不输出完整 URL（含明文 token）
-        safe_url = url.replace(f"&token={self.image_gen_key}", "&token=***")
+        safe_url = url.replace(f"&token={site_token}", "&token=***")
         logger.debug(f"{LOG_TAG} [generate] request url = {safe_url}")
 
         start = time.perf_counter()
@@ -5655,7 +6093,7 @@ class NAIGenerateImagePlugin(Star):
                 )
                 generation_parameters["transport"] = TRANSPORT_GET
                 generation_parameters["estimated_cost"] = direct_url_generation_cost(
-                    size, _model
+                    size, model
                 )
                 await self._archive_generated_image(
                     img_bytes,
@@ -5668,6 +6106,12 @@ class NAIGenerateImagePlugin(Star):
                 f"{LOG_TAG} [generate] 超时 (>{self.request_timeout}s) | prompt='{full_prompt[:60]}...'"
             )
             return None, "timeout"
+        except aiohttp.ClientConnectorError as e:
+            # 连接阶段失败：请求未到达上游，允许换站。
+            logger.warning(
+                f"{LOG_TAG} [generate] 无法连接站点 {site.get('name', '')}: {e!r}"
+            )
+            return None, "connect_failed"
         except Exception as e:
             logger.warning(f"{LOG_TAG} [generate] 异常: {e!r}")
             return None, "exception"
@@ -6891,7 +7335,27 @@ class NAIGenerateImagePlugin(Star):
             logger.info(
                 f"{LOG_TAG} [tool:NAI_Generate_Image] 图片发送 | bytes={len(img_bytes)}"
             )
-            await event.send(MessageChain(chain=[Img.fromBytes(img_bytes)]))
+            effective_model = slot_model or (
+                getattr(self, "openai_api_model", "")
+                if self.call_mode == "openai"
+                else getattr(self, "model", "")
+            )
+            outbound_meta = {
+                "source_plugin": "astrbot_plugin_nai_image",
+                "tool_name": "NAI_Generate_Image",
+                "action": "image.generate",
+                "prompt": prompt[:900],
+                "style": style,
+                "size": size,
+                "model": str(effective_model or ""),
+            }
+            # 零依赖出站元数据：通过 event.set_extra 透传给 on_llm_tool_respond 等后续钩子；
+            # 同时保留 chain 属性以兼容直接观测 chain 对象的调用方。
+            if hasattr(event, "set_extra"):
+                event.set_extra("_companion_generated_image_meta", dict(outbound_meta))
+            chain = MessageChain(chain=[Img.fromBytes(img_bytes)])
+            chain._companion_generated_image_meta = outbound_meta
+            await event.send(chain)
             logger.info(f"{LOG_TAG} [tool:NAI_Generate_Image] 完成 | 成功")
             yield "图片已生成并发送给用户，请根据本次请求继续回复。"
             return
@@ -7123,6 +7587,19 @@ class NAIGenerateImagePlugin(Star):
                 f"上游 {self.base_url}: token={'✅ 已配置' if self.image_gen_key else '❌ 未配置'}"
                 "（已取消在线探测，实际可用性以生图结果为准）"
             )
+            if getattr(self, "enable_direct_failover", False):
+                sites = self._direct_failover_candidates()
+                if len(sites) > 1:
+                    lines.append(f"直连故障转移: ✅ 已启用（{len(sites)} 个候选站点，按顺序尝试）")
+                    for site in sites:
+                        lines.append(
+                            f"  {site['effective_order']}. {describe_site(site)}"
+                            f" | token={'✅' if site.get('api_key') else '沿用全局'}"
+                        )
+                else:
+                    lines.append(
+                        "直连故障转移: ⚠️ 已启用但未配置备用直连站点，当前仅使用主站"
+                    )
         lines.append(
             f"绕过系统代理直连生图站: {'✅ 开启' if self.bypass_system_proxy else '❌ 关闭'}"
             "（开启时忽略系统/环境代理；TUN 类梯子需在梯子软件里给 nai.sta1n.cn 加直连规则）"
