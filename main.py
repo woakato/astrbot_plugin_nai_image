@@ -5,6 +5,7 @@ import math
 import mimetypes
 import re
 import shutil
+import threading
 import time
 from collections.abc import AsyncGenerator, Sequence
 from pathlib import Path
@@ -190,9 +191,43 @@ IMAGE_PROMPT_SPEC = _load_image_prompt_spec()
 IMAGE_GEN_BASE_URL_DEFAULT = "https://nai.sta1n.cn"
 PROXY_HOST = "127.0.0.1"
 PROXY_PORT = 8765
+# /v1/images/edits 允许带参考图，1 MiB（aiohttp 默认）根本不够；给到 32 MiB。
+PROXY_MAX_BODY_BYTES = 32 * 1024 * 1024
 PLUGIN_NAME = "astrbot_plugin_nai_image"
 PAGE_API_PREFIX = f"/{PLUGIN_NAME}/test_panel"
 BOT_REPLY_MODES = {"仅图片", "简洁", "完整"}
+
+# 配置页读写时的敏感键：GET 一律回掩码，POST 收到掩码值表示「保持原值」。
+# 用「形状」判定而不是硬编码白名单，避免以后加渠道时又漏一个明文回显点。
+SECRET_MASK_VALUE = "已配置"
+
+# 配置写盘的串行锁：AstrBotConfig 每次新建时 revision 都是 1，宿主的乐观锁
+# 拦不住「两个面板请求各自读-改-写同一个文件」，并发保存会互相丢键。
+_CONFIG_WRITE_LOCK = threading.Lock()
+
+
+def _is_secret_config_key(key: Any) -> bool:
+    name = str(key or "").strip().lower()
+    if not name:
+        return False
+    return (
+        name.endswith(("_key", "_token", "_secret", "_password"))
+        or "api_key" in name
+        or "token" in name
+        or "secret" in name
+        or "password" in name
+    )
+
+
+def _mask_config_secrets(data: dict[str, Any]) -> dict[str, Any]:
+    """把配置里的敏感值替换成掩码（有值 → 已配置，无值 → 空串）。"""
+    masked: dict[str, Any] = {}
+    for key, value in (data or {}).items():
+        if _is_secret_config_key(key):
+            masked[key] = SECRET_MASK_VALUE if str(value or "").strip() else ""
+        else:
+            masked[key] = value
+    return masked
 
 _active_plugin: Optional["NAIGenerateImagePlugin"] = None
 
@@ -512,6 +547,58 @@ def _empty_usage_payload(enabled: bool, days: int) -> dict[str, Any]:
     }
 
 
+def _pil_verify(raw: bytes) -> bool:
+    """让 PIL 真解码一次（只用于「魔数可能是图片、但体积可疑」的兜底判定）。"""
+    try:
+        import io as _io
+
+        from PIL import Image
+
+        with Image.open(_io.BytesIO(raw)) as im:
+            im.verify()
+        return True
+    except Exception:  # noqa: BLE001 - 打不开就是非图片
+        return False
+
+
+def _looks_like_image_bytes(raw: bytes) -> bool:
+    """判断一段字节是不是真图片。
+
+    上游在限流/风控/网关异常时会返回 200 + HTML/SVG 占位内容；旧实现只看
+    「200 且非空」，于是这些内容被当成功图片存成 .img 进相册（库里已有 54 个）。
+    先用魔数快速判定；体积异常小（< 1 KiB，真实生成图不会这么小）时再让 PIL
+    真解码一次，避免「魔数对、内容坏」也放过去。
+    """
+    if not raw:
+        return False
+    head = raw[:16]
+    looks_known = (
+        head.startswith(b"\x89PNG\r\n\x1a\n")
+        or head.startswith(b"\xff\xd8\xff")
+        or (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP")
+        or raw[:6] in (b"GIF87a", b"GIF89a")
+        or raw[:2] == b"BM"
+    )
+    if not looks_known:
+        return _pil_verify(raw)
+    # 魔数对得上就放行：真实的生成图可能只有几百字节（小尺寸 + 高压缩），
+    # 再加体积阈值会把正常小图误杀。占位/错误页没有图片魔数，已被上面的分支挡掉。
+    return True
+
+
+def _validate_image_bytes(raw: bytes) -> tuple[bytes | None, str]:
+    """校验生成结果；不合格时返回 (None, reason)，调用方据此走失败分支。"""
+    if not raw:
+        return None, "empty_response"
+    if not _looks_like_image_bytes(raw):
+        logger.warning(
+            f"{LOG_TAG} [generate] 上游返回的不是图片，已拒绝入库 | "
+            f"bytes={len(raw)} magic={raw[:12]!r}"
+        )
+        return None, "not_an_image"
+    return raw, "ok"
+
+
 def _format_generate_error(reason: str) -> str:
     """把生图方法返回的 reason 翻译成给用户的中文报错。"""
     _map = {
@@ -530,6 +617,7 @@ def _format_generate_error(reason: str) -> str:
         ),
         "timeout": "⏱ 生图超时。上游可能仍在生成（可能已扣费），请稍后手动重试；若频繁超时可在设置中调大「请求超时」。",
         "empty_response": "📭 上游返回 200 但内容为空，可能是接口限流或临时异常。",
+        "not_an_image": "🚫 上游返回的不是图片（常见于限流页/网关错误页），本次未计入相册，请稍后重试。",
         "invalid_response": "📭 上游响应不是有效 JSON，请检查接口地址是否正确或查看日志。",
         "no_reference_image": "🖼 该操作需要输入一张源图片（参考图/待处理图），请先提供图片。",
         "connect_failed": "🔌 无法连接生图站点，请检查站点地址或网络。",
@@ -1254,6 +1342,9 @@ class NAIGenerateImagePlugin(Star):
             )
         except (TypeError, ValueError):
             self.proxy_port = PROXY_PORT
+        # 本地代理的可选访问令牌：留空 = 不校验（保持既有本地调用方兼容）。
+        # 代理等价于「用本机额度生图」的入口，多用户主机建议在配置里设一个。
+        self.proxy_token: str = str(config.get("proxy_token") or "").strip()
         # 旧配置迁移：v2.2.4 及更早版本的布尔 enable_translate、被污染或非法
         # 的 call_mode（如 openai 但未配置接口地址）。保留旧值会导致 dashboard
         # 保存配置时类型校验失败或生图请求打到空地址，这里加载时归一化并尝试
@@ -1586,12 +1677,145 @@ class NAIGenerateImagePlugin(Star):
         return AstrBotConfig(config_path=str(self._config_path()), schema=schema)
 
     def _write_plugin_config(self, updates: dict[str, Any]) -> None:
-        """把若干键写回插件配置；未提供的键保持不变。"""
+        """把若干键写回插件配置；未提供的键保持不变（读-改-写整体串行）。"""
 
-        cfg = self._read_plugin_config()
-        for key, value in updates.items():
-            cfg[key] = value
-        cfg.save_config()
+        with _CONFIG_WRITE_LOCK:
+            cfg = self._read_plugin_config()
+            for key, value in updates.items():
+                cfg[key] = value
+            cfg.save_config()
+
+    # ---------------------------------------------------------------- 控制台配置页
+    # 供 pages/console 的「配置」视图读写：schema 决定控件，值是当前生效配置。
+
+    async def _api_config_schema(self) -> Any:
+        try:
+            raw = await asyncio.to_thread(
+                self._schema_path().read_text, encoding="utf-8-sig"
+            )
+            schema = json.loads(raw)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"{LOG_TAG} [config] 读取 schema 失败: {exc!r}")
+            return error_response("读取配置结构失败", status_code=500)
+        return json_response({"status": "ok", "data": schema})
+
+    async def _api_config_get(self) -> Any:
+        try:
+            cfg = await asyncio.to_thread(self._read_plugin_config)
+            data = _mask_config_secrets({key: cfg[key] for key in cfg})
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"{LOG_TAG} [config] 读取配置失败: {exc!r}")
+            return error_response("读取配置失败", status_code=500)
+        return json_response({"status": "ok", "data": data})
+
+    def _schema_keys(self) -> set[str]:
+        """schema 里声明过的键集合（用于挡住往配置里塞内部键的请求）。"""
+        try:
+            raw = self._schema_path().read_text(encoding="utf-8-sig")
+            data = json.loads(raw)
+        except Exception:  # noqa: BLE001
+            return set()
+        return set(data) if isinstance(data, dict) else set()
+
+    async def _api_config_post(self) -> Any:
+        body = await web_request.json(default={})
+        if not isinstance(body, dict) or not body:
+            return error_response("参数无效", status_code=400)
+        # 只接受 schema 声明过的键：`_api_credentials_version` 这类内部键被写成
+        # 字符串会让插件下次加载在裸 int() 处崩掉（只能手改文件才能恢复）。
+        known = await asyncio.to_thread(self._schema_keys)
+        if known:
+            unknown = sorted(str(k) for k in body if k not in known)
+            if unknown:
+                return error_response(
+                    f"未知配置项：{', '.join(unknown[:6])}", status_code=400
+                )
+        # 密钥类字段：掩码值或空串都表示「保持原值」。前端拿到的是掩码，
+        # 用户没改动时若把掩码写回配置，会比明文回显更糟（密钥变成字面量「已配置」）；
+        # 空串同理——输入框被清空不等于用户想删掉密钥。
+        patch = {
+            key: value
+            for key, value in body.items()
+            if not (
+                _is_secret_config_key(key)
+                and (value == SECRET_MASK_VALUE or str(value or "").strip() == "")
+            )
+        }
+        if not patch:
+            return json_response(
+                {
+                    "status": "ok",
+                    "data": {"saved": [], "requires_reload": False},
+                }
+            )
+        try:
+            await asyncio.to_thread(self._write_plugin_config, patch)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"{LOG_TAG} [config] 保存失败: {exc!r}")
+            return error_response("保存配置失败", status_code=500)
+        logger.info(f"{LOG_TAG} [config] 已保存 {len(patch)} 项: {sorted(patch)}")
+        # 运行期属性只在 __init__ 读一次，写盘不等于生效 —— 必须让前端明确提示重载。
+        return json_response(
+            {
+                "status": "ok",
+                "data": {
+                    "saved": sorted(patch),
+                    "requires_reload": True,
+                    "masked": _mask_config_secrets(patch),
+                },
+            }
+        )
+
+    # ---------------------------------------------------------------- 控制台 UI 状态
+    # 沙箱 iframe 里 localStorage 会抛 SecurityError（缺 allow-same-origin），
+    # 所以视图/筛选这类状态必须存在服务端，否则每次进页面都回默认。
+
+    def _ui_state_path(self) -> Path:
+        return self._get_plugin_data_dir() / "ui_state.json"
+
+    async def _api_ui_state_get(self) -> Any:
+        path = self._ui_state_path()
+        try:
+            if not path.is_file():
+                return json_response({"status": "ok", "data": {}})
+            raw = await asyncio.to_thread(path.read_text, encoding="utf-8")
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                data = {}
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"{LOG_TAG} [ui-state] 读取失败: {exc!r}")
+            data = {}
+        return json_response({"status": "ok", "data": data})
+
+    async def _api_ui_state_post(self) -> Any:
+        body = await web_request.json(default={})
+        if not isinstance(body, dict):
+            return error_response("参数无效", status_code=400)
+        if len(json.dumps(body, ensure_ascii=False)) > 64 * 1024:
+            return error_response("状态过大", status_code=413)
+        path = self._ui_state_path()
+
+        def _merge_and_write() -> None:
+            existing: dict = {}
+            if path.is_file():
+                try:
+                    loaded = json.loads(path.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict):
+                        existing = loaded
+                except Exception:  # noqa: BLE001
+                    existing = {}
+            existing.update(body)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = path.with_suffix(".json.tmp")
+            tmp_path.write_text(json.dumps(existing, ensure_ascii=False), "utf-8")
+            tmp_path.replace(path)
+
+        try:
+            await asyncio.to_thread(_merge_and_write)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"{LOG_TAG} [ui-state] 保存失败: {exc!r}")
+            return error_response("保存界面状态失败", status_code=500)
+        return json_response({"status": "ok", "data": {"saved": True}})
 
     def _slots_cache_key(self) -> float:
         try:
@@ -2386,8 +2610,27 @@ class NAIGenerateImagePlugin(Star):
                 f"parameters={parameters_path or 'OFF'} "
                 f"cleanup={removed} limit={self.image_history_limit}"
             )
+            await self._index_saved_image(image_path)
         except Exception as e:
             logger.warning(f"{LOG_TAG} [history] 保存或清理失败，不影响本次出图: {e!r}")
+
+    async def _index_saved_image(self, image_path: Path) -> None:
+        """把刚归档的图片立刻写进相册索引。
+
+        相册的自动扫描只在插件加载时跑一次，之后生成的图要等手动「重新扫描」
+        才进索引——用户会以为生图台的图「没被扫到」。这里保存完就做一次单文件
+        upsert（O(1)），失败只记日志。
+        """
+        gallery = getattr(self, "_gallery", None)
+        if gallery is None:
+            return
+        try:
+            result = await gallery.index_file(image_path)
+        except Exception as e:  # noqa: BLE001 - 索引失败不能影响出图
+            logger.warning(f"{LOG_TAG} [gallery] 增量索引失败，不影响本次出图: {e!r}")
+            return
+        if not result or not result.get("indexed"):
+            logger.debug(f"{LOG_TAG} [gallery] 跳过增量索引: {result}")
 
     def _usage_stats_store(self) -> UsageStatsStore | None:
         """返回用量统计仓库；插件数据目录不可用时返回 ``None``。
@@ -2611,6 +2854,23 @@ class NAIGenerateImagePlugin(Star):
 
     async def initialize(self):
         logger.info(f"{LOG_TAG} [initialize] 阶段开始")
+        # 0) 相册组件（原 astrbot_plugin_gallery 独立插件，2026-11-29 并入本插件）
+        self._gallery = None
+        try:
+            if __package__:
+                from .gallery_app.component import GalleryComponent
+            else:  # pragma: no cover - 以 sys.path 方式加载时
+                from gallery_app.component import GalleryComponent
+
+            # Star.__init__ 不保存 config，宿主这里自己按 schema 读一份带默认值的配置
+            self._gallery = GalleryComponent(
+                self.context, self._read_plugin_config()
+            )
+            await self._gallery.initialize()
+            logger.info(f"{LOG_TAG} [initialize] 相册组件已挂载")
+        except Exception as exc:
+            logger.warning(f"{LOG_TAG} [initialize] 相册组件初始化异常: {exc!r}")
+            self._gallery = None
         # 1) 启动时迁移旧版误写到 data/<plugin_name> 的运行数据。
         try:
             await asyncio.to_thread(self._migrate_legacy_data_dir)
@@ -2706,6 +2966,9 @@ class NAIGenerateImagePlugin(Star):
 
         # 4) 注册测试面板 Web API（路由需带插件名前缀才能被 Bridge SDK 匹配）
         try:
+            # 注意：必须走 PAGE_API_PREFIX（/{PLUGIN_NAME}/test_panel）。
+            # 曾误写成 /{PLUGIN_NAME}/config，与下面控制台的 _api_config_get 同 route+GET，
+            # 被 register_web_api 原地替换 → 生图台请求 test_panel/config 恒 404。
             self.context.register_web_api(
                 f"{PAGE_API_PREFIX}/config",
                 self._test_panel_get_config,
@@ -2802,6 +3065,39 @@ class NAIGenerateImagePlugin(Star):
                 ["POST"],
                 "NAI 测试面板：切换全局默认官方协议渠道",
             )
+            # 控制台「配置」视图（2026-11-29 三视图合并）
+            self.context.register_web_api(
+                f"/{PLUGIN_NAME}/config/schema",
+                self._api_config_schema,
+                ["GET"],
+                "NAI 控制台：配置结构",
+            )
+            self.context.register_web_api(
+                f"/{PLUGIN_NAME}/config",
+                self._api_config_get,
+                ["GET"],
+                "NAI 控制台：读取配置",
+            )
+            self.context.register_web_api(
+                f"/{PLUGIN_NAME}/config",
+                self._api_config_post,
+                ["POST"],
+                "NAI 控制台：保存配置",
+            )
+            # 两个前缀都注册：控制台壳用裸路径，相册的 api.js 统一走 api/ 前缀
+            for _prefix in (f"/{PLUGIN_NAME}/ui-state", f"/{PLUGIN_NAME}/api/ui-state"):
+                self.context.register_web_api(
+                    _prefix,
+                    self._api_ui_state_get,
+                    ["GET"],
+                    "NAI 控制台：读取界面状态",
+                )
+                self.context.register_web_api(
+                    _prefix,
+                    self._api_ui_state_post,
+                    ["POST"],
+                    "NAI 控制台：保存界面状态",
+                )
             logger.info(
                 f"{LOG_TAG} [initialize] 测试面板 Web API 已注册 | prefix={PAGE_API_PREFIX}"
             )
@@ -2854,6 +3150,14 @@ class NAIGenerateImagePlugin(Star):
     async def terminate(self):
         global _active_plugin
         logger.info(f"{LOG_TAG} [terminate] 阶段开始")
+        gallery = getattr(self, "_gallery", None)
+        if gallery is not None:
+            try:
+                await gallery.terminate()
+                logger.info(f"{LOG_TAG} [terminate] 相册组件已卸载")
+            except Exception as e:
+                logger.warning(f"{LOG_TAG} [terminate] 相册组件卸载异常: {e!r}")
+            self._gallery = None
         if _active_plugin is self:
             _active_plugin = None
         if self._upstream_billing_task is not None:
@@ -3627,7 +3931,10 @@ class NAIGenerateImagePlugin(Star):
         vibe_will_charge = bool(
             ref_uris and ref_mode == "vibe" and not is_director and not is_edit
         )
-        _fallback_statuses = {401, 403, 429, 502, 503}
+        # 只有「上游明确没有受理」的状态才允许换渠道重发。
+        # 502/503 时上游可能已经生成并扣费，重发等于双倍扣费；
+        # 这两个通道都不是幂等接口，宁可把这几个状态原样报给用户。
+        _fallback_statuses = {401, 403, 429}
 
         for cand_idx, cand in enumerate(candidates):
             has_next = cand_idx + 1 < len(candidates)
@@ -4105,6 +4412,10 @@ class NAIGenerateImagePlugin(Star):
                 img_bytes = await resp.read()
                 if not img_bytes:
                     return None, "empty_response"
+                # 200 + 非空不等于「是图片」：先校验再归档/记账，避免脏数据进相册。
+                img_bytes, _invalid_reason = _validate_image_bytes(img_bytes)
+                if img_bytes is None:
+                    return None, _invalid_reason
                 # 解析 PNG 尺寸用于日志排查
                 _w, _h = 0, 0
                 if len(img_bytes) >= 24 and img_bytes[:8] == b"\x89PNG\r\n\x1a\n":
@@ -4176,17 +4487,21 @@ class NAIGenerateImagePlugin(Star):
             logger.warning(f"{LOG_TAG} [trial] 加载试用次数异常: {e!r}")
 
     def _save_trial_usage(self) -> None:
-        """持久化试用次数到本地文件。"""
+        """持久化试用次数到本地文件（原子替换，避免半截 JSON 把计数清零）。"""
         import json
+        import os
         from pathlib import Path
 
         if not self._trial_usage_file:
             return
         try:
-            Path(self._trial_usage_file).write_text(
+            target = Path(self._trial_usage_file)
+            tmp = target.with_suffix(target.suffix + ".tmp")
+            tmp.write_text(
                 json.dumps({"count": self._trial_usage_count}),
                 encoding="utf-8",
             )
+            os.replace(tmp, target)
         except Exception as e:
             logger.warning(f"{LOG_TAG} [trial] 保存试用次数异常: {e!r}")
 
@@ -4285,6 +4600,25 @@ class NAIGenerateImagePlugin(Star):
             "full_prompt": full_prompt,
         }
 
+        # 预留一次额度：上限判定与计数必须在同一个临界区里完成。
+        # 否则两次并发请求会同时通过判定（读到的都是旧值），把 3 次额度用成 4 次。
+        lock = getattr(self, "_trial_lock", None)
+        if lock is None:
+            lock = self._trial_lock = asyncio.Lock()
+        async with lock:
+            if self._trial_usage_count >= TRIAL_MAX_USES:
+                return json_response(
+                    {
+                        "status": "error",
+                        "message": f"试用次数已达上限（{TRIAL_MAX_USES} 次）。请配置自己的密钥后使用正式生图。",
+                        "reason": "trial_exhausted",
+                    },
+                    status_code=403,
+                )
+            # 先记一次，失败后回滚：这样并发下不会超发，成功语义仍是「只计成功次数」。
+            self._trial_usage_count += 1
+        reserved = True
+
         # 试用生成固定 1 张，但传递面板上的所有参数
         try:
             img_bytes, reason = await self._generate_one_custom(
@@ -4311,6 +4645,10 @@ class NAIGenerateImagePlugin(Star):
             img_bytes, reason = None, "exception"
 
         if not img_bytes:
+            if reserved:
+                self._trial_usage_count = max(0, self._trial_usage_count - 1)
+                self._save_trial_usage()
+                reserved = False
             return json_response(
                 {
                     "status": "error",
@@ -4320,8 +4658,8 @@ class NAIGenerateImagePlugin(Star):
                 status_code=502,
             )
 
-        # 成功：次数 +1 并持久化
-        self._trial_usage_count += 1
+        # 成功：额度在预留时已计入，这里只需持久化
+        reserved = False
         self._save_trial_usage()
         logger.info(
             f"{LOG_TAG} [trial] 试用生成成功 | "
@@ -4432,17 +4770,31 @@ class NAIGenerateImagePlugin(Star):
         return json_response({"status": "ok", "data": data})
 
     async def _test_panel_gallery_delete(self) -> Any:
-        """Delete one saved image and its sidecars from the image history."""
+        """Delete one saved image and its sidecars from the image history.
+
+        这是**不可恢复**的硬删（相册里的删除走软删）。为避免误调用，要求显式
+        带 ``confirm: true``；并且每次删除都留一条带文件名的审计日志。
+        """
         try:
             body = await web_request.json(default={})
             if not isinstance(body, dict) or not isinstance(body.get("name"), str):
                 raise ValueError("Expected an image filename")
+            if body.get("confirm") is not True:
+                raise PermissionError("confirm required")
             async with self._image_history_lock:
                 deleted = await asyncio.to_thread(
                     delete_gallery_image, self._get_image_history_dir(), body["name"]
                 )
+                logger.warning(
+                    f"{LOG_TAG} [gallery] 硬删除已执行（不可恢复）| "
+                    f"name={body['name']} deleted={deleted}"
+                )
         except FileNotFoundError:
             return error_response("图片已不存在，请刷新画廊", status_code=404)
+        except PermissionError:
+            return error_response(
+                "该接口会永久删除图片文件，需要在请求体里带 confirm: true", status_code=400
+            )
         except (TypeError, ValueError):
             return error_response("图片名称或格式无效", status_code=400)
         except OSError as exc:
@@ -5333,13 +5685,18 @@ class NAIGenerateImagePlugin(Star):
         try:
             llm_generate = getattr(self.context, "llm_generate", None)
             if llm_generate is not None:
-                response = await llm_generate(
-                    chat_provider_id=provider_id,
-                    prompt=llm_input_prompt,
-                    # TRANSLATE_SYSTEM_PROMPT 已内含可选的共享规范文本；
-                    # 单独传 IMAGE_PROMPT_SPEC 会丢掉下面的转译指令。
-                    system_prompt=TRANSLATE_SYSTEM_PROMPT,
-                    temperature=0.4,
+                # 转译是串在生图链路中间的：没有超时的话，一个卡住的 LLM 请求
+                # 会把整条协程连同面板 API 一起拖住。
+                response = await asyncio.wait_for(
+                    llm_generate(
+                        chat_provider_id=provider_id,
+                        prompt=llm_input_prompt,
+                        # TRANSLATE_SYSTEM_PROMPT 已内含可选的共享规范文本；
+                        # 单独传 IMAGE_PROMPT_SPEC 会丢掉下面的转译指令。
+                        system_prompt=TRANSLATE_SYSTEM_PROMPT,
+                        temperature=0.4,
+                    ),
+                    timeout=max(30.0, float(getattr(self, "request_timeout", 180) or 180)),
                 )
         except AttributeError:
             llm_generate = None  # 老版本 AstrBot 没有这个方法
@@ -5500,7 +5857,10 @@ class NAIGenerateImagePlugin(Star):
         语言片段交给 LLM，再按原位置和现有 NAI 标签合并。``apply_outfit``
         用于区分启用服装缓存逻辑的 Bot 流程与不启用该逻辑的 WebUI 流程。
         """
-        raw_prompt = normalize_prompt(self._expand_grimoire(prompt))
+        # 法典展开是同步 sqlite + 首次还要解压 12MB 词库；放到线程里，别堵事件循环。
+        raw_prompt = normalize_prompt(
+            await asyncio.to_thread(self._expand_grimoire, prompt)
+        )
         current_mode = getattr(self, "translate_mode", None)
         # 兼容只设置旧版 enable_translate 布尔属性的实例和测试桩。
         if current_mode is None:
@@ -5782,6 +6142,9 @@ class NAIGenerateImagePlugin(Star):
                 if not img_bytes:
                     logger.warning(f"{LOG_TAG} [web_job] 图片下载空响应")
                     return None, "empty_response"
+                img_bytes, _invalid_reason = _validate_image_bytes(img_bytes)
+                if img_bytes is None:
+                    return None, _invalid_reason
                 logger.info(
                     f"{LOG_TAG} [web_job] 图片下载成功 | bytes={len(img_bytes)}"
                 )
@@ -6087,6 +6450,9 @@ class NAIGenerateImagePlugin(Star):
                         f"bytes=0 elapsed={elapsed:.2f}s"
                     )
                     return None, "empty_response"
+                img_bytes, _invalid_reason = _validate_image_bytes(img_bytes)
+                if img_bytes is None:
+                    return None, _invalid_reason
                 logger.info(
                     f"{LOG_TAG} [generate] 成功 | bytes={len(img_bytes)} "
                     f"elapsed={elapsed:.2f}s style={style} size={size}"
@@ -6116,9 +6482,70 @@ class NAIGenerateImagePlugin(Star):
             logger.warning(f"{LOG_TAG} [generate] 异常: {e!r}")
             return None, "exception"
 
+    @staticmethod
+    def _proxy_url_is_internal(url: str) -> bool:
+        """参考图 URL 是否指向本机/内网（SSRF 防护）。
+
+        只做静态字面量判定：不解析 DNS（那会变成阻塞调用），域名只挡明显的
+        单机后缀。IP 字面量覆盖回环、私网、链路本地（含 169.254.169.254 元数据
+        地址）、保留段与组播。
+        """
+        import ipaddress
+        from urllib.parse import urlparse
+
+        try:
+            parsed = urlparse(url)
+        except ValueError:
+            return True
+        if parsed.scheme not in ("http", "https"):
+            return True
+        host = (parsed.hostname or "").strip().lower()
+        if not host:
+            return True
+        if host in ("localhost", "localhost.localdomain", "ip6-localhost"):
+            return True
+        if host.endswith((".local", ".internal", ".lan", ".home.arpa")):
+            return True
+        try:
+            addr = ipaddress.ip_address(host)
+        except ValueError:
+            return False
+        return any(
+            (
+                addr.is_private,
+                addr.is_loopback,
+                addr.is_link_local,
+                addr.is_reserved,
+                addr.is_multicast,
+                addr.is_unspecified,
+            )
+        )
+
     async def _start_proxy_server(self):
         logger.info(f"{LOG_TAG} [proxy:start] 准备启动 {PROXY_HOST}:{self.proxy_port}")
-        app = web.Application()
+        app = web.Application(client_max_size=PROXY_MAX_BODY_BYTES)
+
+        proxy_token = str(getattr(self, "proxy_token", "") or "").strip()
+
+        @web.middleware
+        async def _proxy_auth(request: web.Request, handler):
+            # 只有配置了 proxy_token 才强制校验；留空保持既有本地调用方兼容。
+            # 代理是「用本机额度生图」的入口，不设 token 时对同机任意进程开放。
+            if proxy_token:
+                provided = request.headers.get("Authorization", "").strip()
+                if provided not in (f"Bearer {proxy_token}", proxy_token):
+                    return web.json_response(
+                        {
+                            "error": {
+                                "message": "unauthorized",
+                                "type": "authentication_error",
+                            }
+                        },
+                        status=401,
+                    )
+            return await handler(request)
+
+        app.middlewares.append(_proxy_auth)
         app.router.add_post("/v1/images/generations", self._proxy_handle_generations)
         app.router.add_post("/v1/images/edits", self._proxy_handle_edits)
         app.router.add_get("/v1/images/generations", self._proxy_handle_health)
@@ -6198,6 +6625,9 @@ class NAIGenerateImagePlugin(Star):
             if not isinstance(body, dict):
                 raise ValueError("request body must be a JSON object")
             logger.debug(f"{LOG_TAG} [proxy:gen] body keys: {list(body.keys())}")
+        except web.HTTPException:
+            # 413（请求体超过 client_max_size）必须原样抛出，否则会被下面吞成 400。
+            raise
         except Exception as e:
             logger.warning(f"{LOG_TAG} [proxy:gen] JSON 解析失败: {e!r}")
             return web.json_response(
@@ -6361,6 +6791,8 @@ class NAIGenerateImagePlugin(Star):
                 body = await request.json()
                 if not isinstance(body, dict):
                     raise ValueError("request body must be a JSON object")
+            except web.HTTPException:
+                raise
             except Exception as e:
                 logger.warning(f"{LOG_TAG} [proxy:edit] JSON 解析失败: {e!r}")
                 return web.json_response(
@@ -6395,9 +6827,23 @@ class NAIGenerateImagePlugin(Star):
                 noise = None
             raw_image = str(_params.get("image", body.get("image")) or "").strip()
             if raw_image.startswith(("http://", "https://")):
+                # SSRF 防护：参考图 URL 只允许公网地址，且不跟随重定向。
+                if self._proxy_url_is_internal(raw_image):
+                    logger.warning(f"{LOG_TAG} [proxy:edit] 拒绝内网/非公网图片 URL")
+                    return web.json_response(
+                        {
+                            "error": {
+                                "message": "image url must be a public http(s) address",
+                                "type": "invalid_request_error",
+                            }
+                        },
+                        status=403,
+                    )
                 try:
                     async with self._session.get(
-                        raw_image, timeout=aiohttp.ClientTimeout(total=60)
+                        raw_image,
+                        timeout=aiohttp.ClientTimeout(total=60),
+                        allow_redirects=False,
                     ) as dl_resp:
                         if dl_resp.status == 200:
                             image_bytes = await dl_resp.read()

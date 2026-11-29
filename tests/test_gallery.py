@@ -236,7 +236,7 @@ def test_gallery_delete_removes_image_and_sidecars(tmp_path, monkeypatch):
     plugin = object.__new__(NAIGenerateImagePlugin)
     plugin._image_history_dir = tmp_path
     plugin._image_history_lock = asyncio.Lock()
-    monkeypatch.setattr("main.web_request", GalleryRequest({"name": "nai_1.png"}))
+    monkeypatch.setattr("main.web_request", GalleryRequest({"name": "nai_1.png", "confirm": True}))
 
     response = asyncio.run(plugin._test_panel_gallery_delete())
     assert response.status_code == 200

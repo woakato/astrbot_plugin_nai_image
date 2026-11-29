@@ -856,5 +856,58 @@
         "default": true,
         "description": "绕过系统代理直连生图站",
         "hint": "默认开启：请求 nai.sta1n.cn 时强制直连，避免梯子拦截。仅在必须走代理才能访问生图站时关闭；Clash 等 TUN 模式请在梯子内为 nai.sta1n.cn 加 DIRECT 规则。"
+    },
+    "proxy_token": {
+        "type": "string",
+        "default": "",
+        "description": "本地代理访问令牌（可选）",
+        "hint": "留空 = 不校验（本机任意进程都能用你的额度生图）。多用户主机或装了不可信软件时建议设一个随机串；设置后调用方需带 Authorization: Bearer <令牌>，修改后需要重载插件。",
+        "condition": {
+            "enable_proxy": true
+        }
+    },
+    "enable_nai_source": {
+        "type": "bool",
+        "default": true,
+        "description": "相册：索引 NAI 生图历史",
+        "hint": "读取 data/plugin_data/astrbot_plugin_nai_image/image_history，只读，不改动该插件的任何文件。",
+        "obvious": true
+    },
+    "nai_history_dir": {
+        "type": "string",
+        "default": "",
+        "description": "相册：NAI 历史目录",
+        "hint": "留空则自动定位到插件数据目录下的 image_history；填绝对路径可覆盖。",
+        "condition": {
+            "enable_nai_source": true
+        }
+    },
+    "extra_dirs": {
+        "type": "string",
+        "default": "",
+        "description": "相册：额外目录",
+        "hint": "每行一个绝对路径，递归收集其中的图片。相对路径会被忽略。"
+    },
+    "auto_scan_on_start": {
+        "type": "bool",
+        "default": true,
+        "description": "相册：启动时自动扫描",
+        "hint": "首次启动约需数秒建立索引；关闭后可手动在页面点「重新扫描」。"
+    },
+    "thumb_max_size": {
+        "type": "int",
+        "default": 320,
+        "description": "相册：缩略图边长（像素）",
+        "hint": "生成后落盘缓存，改动此项会让旧缓存失效并重新生成。",
+        "min": 96,
+        "max": 768
+    },
+    "cache_limit_mb": {
+        "type": "int",
+        "default": 512,
+        "description": "相册：缩略图缓存上限（MB）",
+        "hint": "超过上限时按最久未修改优先清理。0 表示不限制。",
+        "min": 0,
+        "max": 8192
     }
 }
