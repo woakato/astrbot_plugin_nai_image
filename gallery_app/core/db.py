@@ -185,22 +185,21 @@ def mark_source_scanned(conn: sqlite3.Connection, source_id: int) -> None:
 def upsert_image(conn: sqlite3.Connection, row: dict[str, Any]) -> None:
     """写入或更新一条图片记录。
 
-    人工标记过的 NSFW 值不被扫描结果覆盖：先读出 manual 记录再塞回 row，
-    这样一条 UPSERT 就能同时满足「更新元数据」和「保留人工判断」。
+    人工标记过的 NSFW 值不被扫描结果覆盖。原来的做法是「先 SELECT manual 再
+    UPSERT 回去」，两条语句之间若另一条连接调了 set_nsfw，人工值会被静默回退成
+    规则判定（跨连接竞态）。现在把判断放进同一条 UPSERT 的 CASE 里，原子完成。
     """
-    manual = conn.execute(
-        "SELECT nsfw FROM images "
-        "WHERE source_id = ? AND rel_path = ? AND nsfw_src = 'manual'",
-        (row["source_id"], row["rel_path"]),
-    ).fetchone()
-    if manual is not None:
-        row = {**row, "nsfw": int(manual["nsfw"]), "nsfw_src": "manual"}
-
     values = [row.get(col) for col in _IMAGE_COLUMNS]
     placeholders = ", ".join("?" for _ in _IMAGE_COLUMNS)
     columns = ", ".join(_IMAGE_COLUMNS)
+    keep_manual = (
+        "CASE WHEN images.nsfw_src = 'manual' "
+        "THEN images.{col} ELSE excluded.{col} END"
+    )
     updates = ", ".join(
-        f"{col} = excluded.{col}"
+        f"{col} = " + keep_manual.format(col=col)
+        if col in ("nsfw", "nsfw_src")
+        else f"{col} = excluded.{col}"
         for col in _IMAGE_COLUMNS
         if col not in ("source_id", "rel_path")
     )
@@ -444,8 +443,12 @@ def prune_missing(conn: sqlite3.Connection, source_id: int, root: Path) -> int:
     扫描只做 UPSERT 时，外部删除（硬删、历史轮转、手动清理）会留下脏记录：
     列表出现坏卡、stats 虚高、缩略图 500。这里做一次对账，文件还在的行一律保留。
     """
+    # 只对账「当前可见」的行：回收站里的行即使文件已不在磁盘，也要保留记录，
+    # 否则用户在回收站里找不到它、也无从判断当时删的是什么。
     rows = conn.execute(
-        "SELECT id, rel_path FROM images WHERE source_id = ?", (source_id,)
+        "SELECT id, rel_path FROM images "
+        "WHERE source_id = ? AND deleted_at IS NULL",
+        (source_id,),
     ).fetchall()
     gone = [row["id"] for row in rows if not (root / str(row["rel_path"])).is_file()]
     if not gone:
@@ -491,7 +494,9 @@ def restore(conn: sqlite3.Connection, image_ids: Iterable[int]) -> int:
         return 0
     marks = ", ".join("?" for _ in ids)
     cur = conn.execute(
-        f"UPDATE images SET deleted_at = NULL WHERE id IN ({marks})", (*ids,)
+        f"UPDATE images SET deleted_at = NULL "
+        f"WHERE id IN ({marks}) AND deleted_at IS NOT NULL",
+        (*ids,),
     )
     return cur.rowcount
 

@@ -260,6 +260,7 @@ class GalleryComponent:
         if not ids:
             return error_response("ids 无效", status_code=400)
         removed = await self._db(dbmod.soft_delete, self._conn, ids)
+        logger.info(f"{LOG_TAG} [gallery] 移入回收站 requested={len(ids)} removed={removed}")
         return json_response(
             {
                 "status": "ok",
@@ -278,6 +279,7 @@ class GalleryComponent:
         if not ids:
             return error_response("ids 无效", status_code=400)
         restored = await self._db(dbmod.restore, self._conn, ids)
+        logger.info(f"{LOG_TAG} [gallery] 从回收站恢复 requested={len(ids)} restored={restored}")
         return json_response(
             {
                 "status": "ok",
@@ -369,11 +371,23 @@ class GalleryComponent:
             "show",
             "only",
         )
+        # 与 api_image 同口径：回收站里的图必须显式 deleted=1 才给缩略图，
+        # 否则批量接口会绕过「软删内容不出现在相册」的约定。
+        allow_deleted = str(body.get("deleted") or "").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        )
         max_size = int(self.config.get("thumb_max_size", 320) or 320)
         results: list[dict[str, Any]] = []
         for image_id in ids:
             item = await self._db(
-                dbmod.get_image, self._conn, image_id, allow_nsfw=allow_nsfw
+                dbmod.get_image,
+                self._conn,
+                image_id,
+                allow_nsfw=allow_nsfw,
+                allow_deleted=allow_deleted,
             )
             path = self._safe_media_path(item) if item else None
             if item is None or path is None:

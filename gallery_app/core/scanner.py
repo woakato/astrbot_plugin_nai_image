@@ -33,7 +33,13 @@ def _build_row(
     record = adapter.parse(path, root)
     width, height = thumbs.probe_size(path)
     prompt = str(record.get("prompt") or "")
-    nsfw_flag = 1 if nsfw_mod.judge(prompt) else 0
+    if record.get("meta_unreadable"):
+        # 侧写缺失/损坏 → 无提示词可判 → 不能当成 SFW，按未知处理并默认遮蔽，
+        # 用户可在相册里手动改成 SFW（nsfw_src 会被写成 manual）。
+        nsfw_flag, nsfw_src = 1, "unknown"
+    else:
+        nsfw_flag = 1 if nsfw_mod.judge(prompt) else 0
+        nsfw_src = "rule" if nsfw_flag else "none"
     row = {
         "source_id": source_id,
         "rel_path": rel_path,
@@ -53,7 +59,7 @@ def _build_row(
             record.get("extra") or {}, ensure_ascii=False, default=str
         ),
         "nsfw": nsfw_flag,
-        "nsfw_src": "rule" if nsfw_flag else "none",
+        "nsfw_src": nsfw_src,
         "created_at": record.get("created_at") or time.time(),
     }
     return rel_path, row

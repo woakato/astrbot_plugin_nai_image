@@ -92,7 +92,12 @@ class NaiAdapter(Adapter):
                 loaded = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
                 if isinstance(loaded, dict):
                     data = loaded
-            except (OSError, yaml.YAMLError):
+            except (OSError, yaml.YAMLError) as exc:  # noqa: BLE001
+                # 读不到 / 解析不了时 data 是空的，prompt 也就空 —— 若照常走
+                # 「无提示词 = 不敏感」，等于把「无法判定」写成「干净」。
+                # 这里打上标记，由 scanner 按 fail-closed 处理。
+                record["meta_unreadable"] = True
+                logger.warning(f"[gallery] 侧写读取失败，按未知处理: {yaml_path.name} ({exc!r})")
                 data = {}
 
         prompt = str(data.get("tag") or "").strip()

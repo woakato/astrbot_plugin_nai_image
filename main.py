@@ -1708,14 +1708,50 @@ class NAIGenerateImagePlugin(Star):
             return error_response("读取配置失败", status_code=500)
         return json_response({"status": "ok", "data": data})
 
-    def _schema_keys(self) -> set[str]:
-        """schema 里声明过的键集合（用于挡住往配置里塞内部键的请求）。"""
-        try:
-            raw = self._schema_path().read_text(encoding="utf-8-sig")
-            data = json.loads(raw)
-        except Exception:  # noqa: BLE001
-            return set()
-        return set(data) if isinstance(data, dict) else set()
+    def _schema_map(self) -> dict[str, Any]:
+        """读取 schema（失败直接抛，由调用方转成 500）。
+
+        不能用「读失败 → 空集合」的写法：那会让下面的白名单判断变成
+        `if known:` 为假而整段跳过，等于对任意键开放写入。
+        """
+        raw = self._schema_path().read_text(encoding="utf-8-sig")
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError("schema 不是对象")
+        return data
+
+    @staticmethod
+    def _coerce_config_value(key: str, value: Any, spec: Any) -> tuple[Any, str | None]:
+        """按 schema 声明的类型校验并归一；返回 (值, 错误说明)。
+
+        插件里多处对配置做裸 `int()` / `float()`（例如 thumb_max_size），
+        写进非数字会在真正的使用点抛 500，所以入口就要挡住。
+        """
+        kind = spec.get("type") if isinstance(spec, dict) else None
+        if kind == "bool":
+            if isinstance(value, bool):
+                return value, None
+            text = str(value).strip().lower()
+            if text in ("1", "true", "yes", "on"):
+                return True, None
+            if text in ("0", "false", "no", "off", ""):
+                return False, None
+            return None, f"{key} 需要布尔值"
+        if kind == "int":
+            try:
+                return int(value), None
+            except (TypeError, ValueError):
+                return None, f"{key} 需要整数"
+        if kind == "float":
+            try:
+                return float(value), None
+            except (TypeError, ValueError):
+                return None, f"{key} 需要数字"
+        if kind == "string":
+            if isinstance(value, (dict, list)):
+                return None, f"{key} 需要字符串"
+            return "" if value is None else str(value), None
+        return value, None
 
     async def _api_config_post(self) -> Any:
         body = await web_request.json(default={})
@@ -1723,13 +1759,17 @@ class NAIGenerateImagePlugin(Star):
             return error_response("参数无效", status_code=400)
         # 只接受 schema 声明过的键：`_api_credentials_version` 这类内部键被写成
         # 字符串会让插件下次加载在裸 int() 处崩掉（只能手改文件才能恢复）。
-        known = await asyncio.to_thread(self._schema_keys)
-        if known:
-            unknown = sorted(str(k) for k in body if k not in known)
-            if unknown:
-                return error_response(
-                    f"未知配置项：{', '.join(unknown[:6])}", status_code=400
-                )
+        # fail-closed：schema 读不出来时直接 500，绝不放行未知键。
+        try:
+            schema = await asyncio.to_thread(self._schema_map)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"{LOG_TAG} [config] 读取 schema 失败: {exc!r}")
+            return error_response("读取配置结构失败", status_code=500)
+        unknown = sorted(str(k) for k in body if k not in schema)
+        if unknown:
+            return error_response(
+                f"未知配置项：{', '.join(unknown[:6])}", status_code=400
+            )
         # 密钥类字段：掩码值或空串都表示「保持原值」。前端拿到的是掩码，
         # 用户没改动时若把掩码写回配置，会比明文回显更糟（密钥变成字面量「已配置」）；
         # 空串同理——输入框被清空不等于用户想删掉密钥。
@@ -1741,6 +1781,13 @@ class NAIGenerateImagePlugin(Star):
                 and (value == SECRET_MASK_VALUE or str(value or "").strip() == "")
             )
         }
+        coerced: dict[str, Any] = {}
+        for key, value in patch.items():
+            new_value, error = self._coerce_config_value(key, value, schema.get(key))
+            if error:
+                return error_response(error, status_code=400)
+            coerced[key] = new_value
+        patch = coerced
         if not patch:
             return json_response(
                 {
