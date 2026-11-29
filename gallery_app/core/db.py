@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any, Iterable
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS images (
     rel_path    TEXT NOT NULL,
     mtime_ns    INTEGER NOT NULL,
     size        INTEGER NOT NULL,
+    sha256      TEXT,
     width       INTEGER,
     height      INTEGER,
     ext         TEXT,
@@ -68,6 +69,7 @@ _IMAGE_COLUMNS = (
     "rel_path",
     "mtime_ns",
     "size",
+    "sha256",
     "width",
     "height",
     "ext",
@@ -108,6 +110,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
     stats() / set_favorite() 全部报 `no such column: favorite` 且不再自愈——
     所以这里把「没有版本行」按 v1 处理，补列语句自身按 PRAGMA 结果做幂等判断。
     """
+    columns = {
+        row["name"] for row in conn.execute("PRAGMA table_info(images)").fetchall()
+    }
     version = get_meta(conn, "schema_version")
     try:
         current = 1 if version is None else int(version)
@@ -115,18 +120,21 @@ def _migrate(conn: sqlite3.Connection) -> None:
         current = 1
     if current < 2:
         # v2：新增收藏标记，历史记录默认为未收藏。
-        columns = {
-            row["name"]
-            for row in conn.execute("PRAGMA table_info(images)").fetchall()
-        }
         if "favorite" not in columns:
             conn.execute(
                 "ALTER TABLE images ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0"
             )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_images_favorite "
-            "ON images (favorite, deleted_at)"
-        )
+    if "sha256" not in columns:
+        # v3：内容哈希。老库补列后是 NULL，由扫描侧「未变但无哈希」的分支补算。
+        conn.execute("ALTER TABLE images ADD COLUMN sha256 TEXT")
+    # 索引与版本号解耦：历史库可能已被标成 v2、却从未建过这个索引
+    # （v2 分支只在「版本 < 2」时执行，而新建库当年直接写 2 就 return）。
+    # CREATE INDEX IF NOT EXISTS 本身幂等，无条件执行才不会再被版本号挡住。
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_images_favorite "
+        "ON images (favorite, deleted_at)"
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_images_sha256 ON images (sha256)")
     if current < SCHEMA_VERSION or version is None:
         set_meta(conn, "schema_version", str(SCHEMA_VERSION))
 
@@ -212,13 +220,65 @@ def upsert_image(conn: sqlite3.Connection, row: dict[str, Any]) -> None:
 
 def existing_index(
     conn: sqlite3.Connection, source_id: int
-) -> dict[str, tuple[int, int]]:
-    """返回 {rel_path: (mtime_ns, size)}，供增量扫描跳过未变的文件。"""
+) -> dict[str, tuple[int, int, bool, int]]:
+    """返回 {rel_path: (mtime_ns, size, 是否已有 sha256, id)}。
+
+    后两项是给 v3 补算用的：文件没变时增量扫描会跳过解析，老行的 sha256
+    永远是 NULL，必须靠「未变但无哈希」这个分支单独补一次。
+    """
     rows = conn.execute(
-        "SELECT rel_path, mtime_ns, size FROM images WHERE source_id = ?",
+        "SELECT id, rel_path, mtime_ns, size, sha256 FROM images "
+        "WHERE source_id = ?",
         (source_id,),
     ).fetchall()
-    return {r["rel_path"]: (int(r["mtime_ns"]), int(r["size"])) for r in rows}
+    return {
+        r["rel_path"]: (
+            int(r["mtime_ns"]),
+            int(r["size"]),
+            bool(r["sha256"]),
+            int(r["id"]),
+        )
+        for r in rows
+    }
+
+
+def set_sha256(conn: sqlite3.Connection, image_id: int, digest: str) -> None:
+    """只补写内容哈希（用于文件未变、但历史行还没算过的场景）。"""
+    conn.execute("UPDATE images SET sha256 = ? WHERE id = ?", (digest, image_id))
+
+
+def duplicate_groups(
+    conn: sqlite3.Connection, limit: int = 50
+) -> list[dict[str, Any]]:
+    """按内容哈希分组，返回「同内容且不止一个文件」的组。
+
+    只报告不删除：跨来源的重复文件该留哪一份是用户的选择。
+    """
+    rows = conn.execute(
+        "SELECT sha256, COUNT(*) AS n, SUM(size) AS bytes FROM images "
+        "WHERE sha256 IS NOT NULL AND deleted_at IS NULL "
+        "GROUP BY sha256 HAVING n > 1 ORDER BY n DESC, bytes DESC LIMIT ?",
+        (max(1, int(limit)),),
+    ).fetchall()
+    groups: list[dict[str, Any]] = []
+    for row in rows:
+        items = conn.execute(
+            "SELECT id, source_id, rel_path, size, mtime_ns FROM images "
+            "WHERE sha256 = ? AND deleted_at IS NULL ORDER BY id",
+            (row["sha256"],),
+        ).fetchall()
+        total = int(row["bytes"] or 0)
+        first = int(items[0]["size"] or 0) if items else 0
+        groups.append(
+            {
+                "sha256": row["sha256"],
+                "count": int(row["n"]),
+                "bytes": total,
+                "wasted": max(0, total - first),
+                "items": [dict(item) for item in items],
+            }
+        )
+    return groups
 
 
 def encode_cursor(mtime_ns: int, image_id: int) -> str:

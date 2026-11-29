@@ -1,7 +1,10 @@
 """缩略图生成与磁盘缓存。
 
-缓存键 = sha256(相对路径 + mtime_ns + 大小 + 目标尺寸)，
+缓存键 = sha256(来源 id + 相对路径 + mtime_ns + 大小 + 目标尺寸)，
 源文件一变更键就变，天然失效，不需要额外维护一致性。
+
+来源 id 必须在键里：不同数据源可以有同名相对路径，若只按路径+时间+大小算键，
+两个源的相同文件会互相命中对方的缩略图（串图）。
 """
 
 from __future__ import annotations
@@ -13,9 +16,58 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 
-def thumb_key(rel_path: str, mtime_ns: int, size: int, max_size: int) -> str:
-    raw = f"{rel_path}|{mtime_ns}|{size}|{max_size}".encode("utf-8")
+def thumb_key(
+    source_id: int, rel_path: str, mtime_ns: int, size: int, max_size: int
+) -> str:
+    raw = f"{int(source_id)}|{rel_path}|{int(mtime_ns)}|{int(size)}|{max_size}".encode(
+        "utf-8"
+    )
     return hashlib.sha256(raw).hexdigest()[:32]
+
+
+# 允许下发的图片魔数；准入判定只读文件头，不解码像素。
+_MAGIC = (
+    b"\x89PNG\r\n\x1a\n",
+    b"\xff\xd8\xff",
+    b"GIF87a",
+    b"GIF89a",
+    b"BM",
+)
+
+
+def looks_like_image(path: Path) -> bool:
+    """按文件头判断是不是真图片。
+
+    准入原来只看扩展名：上游生图失败时写的占位卡是 SVG 内容 + ``.img`` 后缀，
+    扩展名通过、内容不是图片，于是进了索引、列表里显示成坏卡、缩略图阶段才爆。
+    这里在入库前用 16 字节挡掉非图片与空文件。
+    """
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(16)
+    except OSError:
+        return False
+    if not head:
+        return False
+    if head.startswith(b"RIFF") and head[8:12] == b"WEBP":
+        return True
+    return any(head.startswith(magic) for magic in _MAGIC)
+
+
+def sha256_of(path: Path) -> str | None:
+    """算文件内容的 sha256（1 MiB 分块流式读，不整文件进内存）。
+
+    用于「跨来源同内容识别」：不同目录下的同一张图应当能被认出来。
+    读不到时返回 None（不抛），调用方按「未知」处理。
+    """
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
 
 
 def probe_size(path: Path) -> tuple[int | None, int | None]:

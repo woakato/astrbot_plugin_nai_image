@@ -137,6 +137,7 @@ class GalleryComponent:
             ("sources", self.api_sources, ["GET"], "相册：数据源状态"),
             ("stats", self.api_stats, ["GET"], "相册：统计"),
             ("reindex", self.api_reindex, ["POST"], "相册：重新扫描"),
+            ("duplicates", self.api_duplicates, ["GET"], "相册：同内容分组"),
         )
         for name, handler, methods, desc in routes:
             register_api(f"{API_PREFIX}/{name}", handler, methods, desc)
@@ -217,6 +218,25 @@ class GalleryComponent:
     async def api_sources(self) -> Any:
         items = await self._db(dbmod.list_sources, self._conn)
         return json_response({"status": "ok", "data": {"items": items, "scan": self._scan_state}})
+
+    async def api_duplicates(self) -> Any:
+        """同内容分组：按 sha256 找重复文件（只报告，不删任何东西）。"""
+        try:
+            limit = int(web_request.query.get("limit") or 50)
+        except (AttributeError, TypeError, ValueError):
+            limit = 50
+        groups = await self._db(dbmod.duplicate_groups, self._conn, limit)
+        total_wasted = sum(int(group["wasted"]) for group in groups)
+        return json_response(
+            {
+                "status": "ok",
+                "data": {
+                    "groups": groups,
+                    "group_count": len(groups),
+                    "wasted_bytes": total_wasted,
+                },
+            }
+        )
 
     async def api_stats(self) -> Any:
         data = await self._db(dbmod.stats, self._conn)
@@ -328,7 +348,9 @@ class GalleryComponent:
             return error_response("图片不存在", status_code=404)
         path, item = image
         max_size = int(self.config.get("thumb_max_size", 320) or 320)
-        key = thumbs.thumb_key(item["name"], item["mtime_ns"], item["size"], max_size)
+        key = thumbs.thumb_key(
+            item["source_id"], item["name"], item["mtime_ns"], item["size"], max_size
+        )
         try:
             thumb_path = await asyncio.to_thread(
                 thumbs.ensure_thumb, path, self.thumb_dir, key, max_size
@@ -393,7 +415,9 @@ class GalleryComponent:
             if item is None or path is None:
                 results.append({"id": image_id, "data_url": None, "error": "图片不存在"})
                 continue
-            key = thumbs.thumb_key(item["name"], item["mtime_ns"], item["size"], max_size)
+            key = thumbs.thumb_key(
+                item["source_id"], item["name"], item["mtime_ns"], item["size"], max_size
+            )
             try:
                 thumb_path = await asyncio.to_thread(
                     thumbs.ensure_thumb, path, self.thumb_dir, key, max_size

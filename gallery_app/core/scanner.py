@@ -11,6 +11,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from astrbot.api import logger
+
 from . import db
 from . import nsfw as nsfw_mod
 from . import sources, thumbs
@@ -45,6 +47,7 @@ def _build_row(
         "rel_path": rel_path,
         "mtime_ns": int(record["mtime_ns"]),
         "size": int(record["size"]),
+        "sha256": thumbs.sha256_of(path),
         "width": width,
         "height": height,
         "ext": path.suffix.lower().lstrip("."),
@@ -85,6 +88,8 @@ def scan_source(
         "added": 0,
         "updated": 0,
         "skipped": 0,
+        "hashed": 0,
+        "not_image": 0,
         "errors": 0,
         "elapsed": 0.0,
     }
@@ -103,9 +108,21 @@ def scan_source(
             result["errors"] += 1
             continue
 
+        if not thumbs.looks_like_image(path):
+            # 扩展名像图片、内容不是（占位 SVG、错误页、0 字节）——不入库。
+            result["not_image"] += 1
+            logger.warning(f"[gallery] 跳过非图片文件（扩展名匹配但内容不是图片）: {path}")
+            continue
+
         rel_path = path.relative_to(root).as_posix()
         prev = known.get(rel_path)
         if prev and prev[0] == int(st.st_mtime_ns) and prev[1] == int(st.st_size):
+            if not prev[2]:
+                # 文件没变、但历史行还没有内容哈希（v3 新列）：只补哈希，不重解析。
+                digest = thumbs.sha256_of(path)
+                if digest:
+                    db.set_sha256(conn, prev[3], digest)
+                    result["hashed"] += 1
             result["skipped"] += 1
             continue
 
@@ -167,8 +184,12 @@ def index_path(
     except OSError:
         return {"indexed": False, "reason": "stat_failed", "path": str(target)}
 
+    if not thumbs.looks_like_image(target):
+        return {"indexed": False, "reason": "not_an_image", "path": str(target)}
+
     row_prev = conn.execute(
-        "SELECT id, mtime_ns, size FROM images WHERE source_id = ? AND rel_path = ?",
+        "SELECT id, mtime_ns, size, sha256 FROM images "
+        "WHERE source_id = ? AND rel_path = ?",
         (source_id, rel_path),
     ).fetchone()
     if (
@@ -176,6 +197,10 @@ def index_path(
         and int(row_prev["mtime_ns"]) == int(st.st_mtime_ns)
         and int(row_prev["size"]) == int(st.st_size)
     ):
+        if not row_prev["sha256"]:
+            digest = thumbs.sha256_of(target)
+            if digest:
+                db.set_sha256(conn, int(row_prev["id"]), digest)
         return {
             "indexed": True,
             "added": False,
@@ -221,6 +246,11 @@ def collect_thumb_keys(
         params.append(int(limit))
     rows = conn.execute(sql, params).fetchall()
     return [
-        (int(r["id"]), thumbs.thumb_key(r["rel_path"], r["mtime_ns"], r["size"], thumb_max_size))
+        (
+            int(r["id"]),
+            thumbs.thumb_key(
+                source_id, r["rel_path"], r["mtime_ns"], r["size"], thumb_max_size
+            ),
+        )
         for r in rows
     ]
