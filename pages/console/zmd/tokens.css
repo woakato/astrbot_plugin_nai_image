@@ -41,15 +41,14 @@
 
 /* ── 拉丁显示字体：两套，默认用 OFL，原设计那套也随仓库带着供选 ─────────────
  *
- * 方案 A（默认，--font-display 已是这个）：
- *   Poppins + Barlow Condensed —— SIL OFL 1.1，可自由再分发。
- *   授权全文见 album/assets/fonts/OFL-Poppins.txt / OFL-BarlowCondensed.txt
- *
- * 方案 B（原设计稿，等效但**有授权风险**）：
+ * 方案 B（默认，--font-display 已是这个）：
  *   Gilroy（Radomir Tinkov）+ Novecento（Jan Tonellato）—— 商业字体，
- *   随 MIT 仓库公开再分发需要自行取得授权。字体文件已随本目录提供，
- *   要用就把下面 :root 里的 --font-display 换成方案 B 那一行。
- *   若决定不用，删掉这 6 个文件即可，方案 A 不依赖它们。
+ *   随 MIT 仓库公开再分发需自行取得授权；本项目默认采用原设计稿这一套。
+ *
+ * 方案 A（备选，授权最干净）：
+ *   Poppins + Barlow Condensed —— SIL OFL 1.1，可自由再分发。
+ *   授权全文见 album/assets/fonts/OFL-Poppins.txt / OFL-BarlowCondensed.txt。
+ *   想换成这套就把 :root 里 --font-latin / --font-display 切到方案 A 的两行。
  */
 @font-face {
   font-family: "Poppins";
@@ -278,10 +277,10 @@
 
   /* ── 字体族 ───────────────────────────────────────────────────────── */
   --font-ui: "HarmonyOSSC", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
-  --font-latin: "Poppins", "Helvetica Neue", Arial, sans-serif;  /* 方案 A（OFL，默认） */
-  /* --font-latin: "Gilroy", "Helvetica Neue", Arial, sans-serif; */  /* 方案 B（原设计，商业字体） */
-  --font-display: "Barlow Condensed", "Poppins", "HarmonyOSSC", sans-serif;  /* 方案 A（OFL，默认） */
-  /* --font-display: "Novecento", "Gilroy", "HarmonyOSSC", sans-serif; */  /* 方案 B（原设计，商业字体，用时自行确认授权） */
+  --font-latin: "Gilroy", "Helvetica Neue", Arial, sans-serif;  /* 方案 B（原设计，商业字体） */
+  /* --font-latin: "Poppins", "Helvetica Neue", Arial, sans-serif; */  /* 方案 A（OFL，授权干净） */
+  --font-display: "Novecento", "Gilroy", "HarmonyOSSC", sans-serif;  /* 方案 B（原设计，商业字体，需自行确认授权） */
+  /* --font-display: "Barlow Condensed", "Poppins", "HarmonyOSSC", sans-serif; */  /* 方案 A（OFL，授权干净） */
   --font-mono: "Cascadia Mono", "SF Mono", "Consolas", "JetBrains Mono", ui-monospace, monospace;
 
   /* ── 字号阶梯 ─────────────────────────────────────────────────────── */
