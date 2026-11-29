@@ -39,10 +39,18 @@
   font-display: swap;
 }
 
-/* 原设计用 Gilroy / Novecento，两者是商业字体、不可再分发；
-   这里换成同风格的 OFL 字体（SIL Open Font License 1.1）：
-   Gilroy → Poppins（几何无衬线），Novecento → Barlow Condensed（窄体）。
-   字重与原来一一对应，切换只需改 --font-display 的族名。 */
+/* ── 拉丁显示字体：两套，默认用 OFL，原设计那套也随仓库带着供选 ─────────────
+ *
+ * 方案 A（默认，--font-display 已是这个）：
+ *   Poppins + Barlow Condensed —— SIL OFL 1.1，可自由再分发。
+ *   授权全文见 album/assets/fonts/OFL-Poppins.txt / OFL-BarlowCondensed.txt
+ *
+ * 方案 B（原设计稿，等效但**有授权风险**）：
+ *   Gilroy（Radomir Tinkov）+ Novecento（Jan Tonellato）—— 商业字体，
+ *   随 MIT 仓库公开再分发需要自行取得授权。字体文件已随本目录提供，
+ *   要用就把下面 :root 里的 --font-display 换成方案 B 那一行。
+ *   若决定不用，删掉这 6 个文件即可，方案 A 不依赖它们。
+ */
 @font-face {
   font-family: "Poppins";
   src: url("../album/assets/fonts/Poppins-Light.woff2") format("woff2");
@@ -86,6 +94,55 @@
 @font-face {
   font-family: "Barlow Condensed";
   src: url("../album/assets/fonts/BarlowCondensed-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* 方案 B 的字面（商业字体，用时自行确认授权） */
+@font-face {
+  font-family: "Gilroy";
+  src: url("../album/assets/fonts/Gilroy-Light.woff2") format("woff2");
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Gilroy";
+  src: url("../album/assets/fonts/Gilroy-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Gilroy";
+  src: url("../album/assets/fonts/Gilroy-ExtraBold.woff2") format("woff2");
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Novecento";
+  src: url("../album/assets/fonts/Novecento-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Novecento";
+  src: url("../album/assets/fonts/Novecento-DemiBold.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Novecento";
+  src: url("../album/assets/fonts/Novecento-Bold.woff2") format("woff2");
   font-weight: 700;
   font-style: normal;
   font-display: swap;
@@ -221,8 +278,10 @@
 
   /* ── 字体族 ───────────────────────────────────────────────────────── */
   --font-ui: "HarmonyOSSC", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
-  --font-latin: "Gilroy", "Helvetica Neue", Arial, sans-serif;
-  --font-display: "Barlow Condensed", "Poppins", "HarmonyOSSC", sans-serif;
+  --font-latin: "Poppins", "Helvetica Neue", Arial, sans-serif;  /* 方案 A（OFL，默认） */
+  /* --font-latin: "Gilroy", "Helvetica Neue", Arial, sans-serif; */  /* 方案 B（原设计，商业字体） */
+  --font-display: "Barlow Condensed", "Poppins", "HarmonyOSSC", sans-serif;  /* 方案 A（OFL，默认） */
+  /* --font-display: "Novecento", "Gilroy", "HarmonyOSSC", sans-serif; */  /* 方案 B（原设计，商业字体，用时自行确认授权） */
   --font-mono: "Cascadia Mono", "SF Mono", "Consolas", "JetBrains Mono", ui-monospace, monospace;
 
   /* ── 字号阶梯 ─────────────────────────────────────────────────────── */
