@@ -39,49 +39,53 @@
   font-display: swap;
 }
 
+/* 原设计用 Gilroy / Novecento，两者是商业字体、不可再分发；
+   这里换成同风格的 OFL 字体（SIL Open Font License 1.1）：
+   Gilroy → Poppins（几何无衬线），Novecento → Barlow Condensed（窄体）。
+   字重与原来一一对应，切换只需改 --font-display 的族名。 */
 @font-face {
-  font-family: "Gilroy";
-  src: url("../album/assets/fonts/Gilroy-Light.woff2") format("woff2");
+  font-family: "Poppins";
+  src: url("../album/assets/fonts/Poppins-Light.woff2") format("woff2");
   font-weight: 300;
   font-style: normal;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "Gilroy";
-  src: url("../album/assets/fonts/Gilroy-Medium.woff2") format("woff2");
+  font-family: "Poppins";
+  src: url("../album/assets/fonts/Poppins-Medium.woff2") format("woff2");
   font-weight: 500;
   font-style: normal;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "Gilroy";
-  src: url("../album/assets/fonts/Gilroy-ExtraBold.woff2") format("woff2");
+  font-family: "Poppins";
+  src: url("../album/assets/fonts/Poppins-ExtraBold.woff2") format("woff2");
   font-weight: 800;
   font-style: normal;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "Novecento";
-  src: url("../album/assets/fonts/Novecento-Medium.woff2") format("woff2");
+  font-family: "Barlow Condensed";
+  src: url("../album/assets/fonts/BarlowCondensed-Medium.woff2") format("woff2");
   font-weight: 500;
   font-style: normal;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "Novecento";
-  src: url("../album/assets/fonts/Novecento-DemiBold.woff2") format("woff2");
+  font-family: "Barlow Condensed";
+  src: url("../album/assets/fonts/BarlowCondensed-SemiBold.woff2") format("woff2");
   font-weight: 600;
   font-style: normal;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "Novecento";
-  src: url("../album/assets/fonts/Novecento-Bold.woff2") format("woff2");
+  font-family: "Barlow Condensed";
+  src: url("../album/assets/fonts/BarlowCondensed-Bold.woff2") format("woff2");
   font-weight: 700;
   font-style: normal;
   font-display: swap;
@@ -218,7 +222,7 @@
   /* ── 字体族 ───────────────────────────────────────────────────────── */
   --font-ui: "HarmonyOSSC", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
   --font-latin: "Gilroy", "Helvetica Neue", Arial, sans-serif;
-  --font-display: "Novecento", "Gilroy", "HarmonyOSSC", sans-serif;
+  --font-display: "Barlow Condensed", "Poppins", "HarmonyOSSC", sans-serif;
   --font-mono: "Cascadia Mono", "SF Mono", "Consolas", "JetBrains Mono", ui-monospace, monospace;
 
   /* ── 字号阶梯 ─────────────────────────────────────────────────────── */
