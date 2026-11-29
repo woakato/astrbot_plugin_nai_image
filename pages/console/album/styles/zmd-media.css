@@ -1,0 +1,780 @@
+/* ============================================================================
+ * album/styles/zmd-media.css — 相册业务层（媒体卡片 · 网格 · 瀑布 · 时间线）
+ *
+ * 规则：图片是视觉主体。卡片只提供「定位、状态、操作」三种信息，
+ *       装饰全部压到 1px 线级与角标级，且只在 hover/选中时出现。
+ *       媒体画框固定深色（--media-*），不随主题反转。
+ * ========================================================================== */
+
+/* ── 1. 工作表面 ─────────────────────────────────────────────────────── */
+
+.media-surface {
+  position: relative;
+  /* 左右内边距由 .content-rail 提供；这里再加一层会让可用宽度缩小 40px，
+     导致 1440 宽度下少排一列（实测 3 列 255px，本该 4 列）。 */
+  padding: var(--sp-4) 0 var(--sp-9);
+  min-height: 100%;
+  min-width: 0;
+}
+
+/* ── 2. 网格 ─────────────────────────────────────────────────────────── */
+
+.view-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  gap: var(--sp-5);
+  align-content: start;
+  align-items: start;
+}
+
+.view-grid[data-density="compact"] {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.view-grid[data-density="roomy"] {
+  grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
+  gap: var(--sp-4);
+}
+
+/* ── 3. 时间线 ───────────────────────────────────────────────────────── */
+
+.view-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+}
+
+.tl-group {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+/* 左侧日期块：日号大字 + 年月星期 + 条目数，右侧一根竖直 rail */
+.tl-date {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-top: 2px;
+}
+
+.tl-date .d {
+  color: var(--t1);
+  font-family: var(--font-latin);
+  font-size: var(--fs-2xl);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.tl-date .m {
+  color: var(--t4);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  letter-spacing: var(--track-2);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.tl-date .n {
+  margin-top: 4px;
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  letter-spacing: var(--track-1);
+}
+
+.tl-date .bar {
+  width: 28px;
+  height: 2px;
+  margin-top: 6px;
+  background: var(--accent);
+  opacity: .8;
+}
+
+.tl-rail {
+  position: relative;
+  padding-left: var(--sp-4);
+  border-left: 1px solid var(--line-dim);
+  min-width: 0;
+}
+
+/* rail 上的节点刻线 */
+.tl-rail::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 8px;
+  width: 7px;
+  height: 1px;
+  background: var(--line-hi);
+}
+
+.tl-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: var(--sp-3);
+  align-content: start;
+}
+
+/* ── 4. 卡片 ─────────────────────────────────────────────────────────── */
+
+.media-card {
+  position: relative;
+  display: block;
+  min-width: 0;
+  background: var(--media-frame);
+  border: 1px solid var(--media-line);
+  border-radius: var(--r);
+  overflow: hidden;
+  cursor: pointer;
+  outline: none;
+  transition:
+    border-color var(--dur) var(--ease-out),
+    transform var(--dur-2) var(--ease-out),
+    box-shadow var(--dur-2) var(--ease-out);
+  /* 内容进入视口的错峰，由 JS 设置 --i */
+  /* 用 backwards 而不是 both：both 会把末帧 transform:none 永久留下，
+     导致 .media-card:hover 的上浮 transform 永远不生效。 */
+  animation: zmd-layer-in var(--dur-3) var(--ease-out) backwards;
+  animation-delay: calc(min(var(--i, 0), 10) * 22ms);
+}
+
+.media-card:hover {
+  border-color: var(--accent-line);
+  transform: translate3d(0, -1px, 0);
+}
+
+/* 入场动画只播一次：动画结束后由 library.js 打上 data-anim-done。
+   视图从 display:none 变可见时 CSS 动画会从头重播，96 张卡同时重放会把主线程
+   占住 200ms 左右（切回相册「卡一下」的主因之一），标记之后不再重放。 */
+.media-card[data-anim-done] {
+  animation: none;
+}
+
+/* 视口外的卡片直接跳过样式计算与布局（实测切换时长任务 319→121ms、
+   最大掉帧 286→78ms）。占位尺寸必须用每张卡的真实尺寸，否则容器高度会变、
+   滚动条长度跟着失真——所以由 library.js 按每张卡的宽高比写入 --ci；
+   瀑布流不启用：它靠 offsetHeight 手算位置，占位尺寸会让高度测量失真。 */
+.view-grid .media-card,
+.view-timeline .media-card {
+  content-visibility: auto;
+  contain-intrinsic-size: var(--ci, 196px 283px);
+}
+
+.media-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.media-card[aria-selected="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-line), 0 0 22px var(--accent-haze);
+}
+
+/* 选中时四角定位标点亮（用 zmd-card-frame 承载） */
+.zmd-card-frame {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dur) var(--ease-out);
+  background-image:
+    linear-gradient(var(--accent-solid), var(--accent-solid)),
+    linear-gradient(var(--accent-solid), var(--accent-solid)),
+    linear-gradient(var(--accent-solid), var(--accent-solid)),
+    linear-gradient(var(--accent-solid), var(--accent-solid));
+  background-size:
+    9px 1px,
+    1px 9px,
+    9px 1px,
+    1px 9px;
+  background-position:
+    left top,
+    left top,
+    right bottom,
+    right bottom;
+  background-repeat: no-repeat;
+}
+
+.media-card:hover .zmd-card-frame {
+  opacity: .55;
+}
+
+.media-card[aria-selected="true"] .zmd-card-frame {
+  opacity: 1;
+}
+
+/* ── 5. 画框与图片 ──────────────────────────────────────────────────── */
+
+.media-frame {
+  position: relative;
+  aspect-ratio: var(--ar, .75);
+  overflow: hidden;
+  background: var(--media-bg);
+}
+
+/* 瀑布布局下由 JS 用 --mw/--mx/--my 绝对定位。
+   注意：必须用 left/top 而不是 transform —— 卡片入场动画（zmd-layer-in）的
+   transform 关键帧会覆盖内联 transform，导致所有卡片堆在原点。 */
+.view-masonry {
+  position: relative;
+  width: 100%;
+}
+
+.view-masonry .media-card {
+  position: absolute;
+  top: var(--my, 0px);
+  left: var(--mx, 0px);
+  width: var(--mw, 200px);
+}
+
+.view-masonry .media-card:hover {
+  transform: translate3d(0, -1px, 0);
+}
+
+.media-frame img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transform: scale(1.015);
+  transition:
+    opacity var(--dur-3) var(--ease-out),
+    transform var(--dur-4) var(--ease-out),
+    filter var(--dur-3) var(--ease-out);
+}
+
+.media-frame.is-loaded img {
+  opacity: 1;
+  transform: none;
+}
+
+.media-card:hover .media-frame.is-loaded img {
+  transform: scale(1.018);
+}
+
+/* 未加载：骨架 + 扫描线 */
+.media-frame:not(.is-loaded)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(115deg, transparent 40%, rgba(255, 255, 255, .045) 50%, transparent 60%),
+    var(--skeleton-bg);
+  background-size: 220% 100%, 100% 100%;
+  animation: zmd-skeleton-sweep 1.6s linear infinite;
+}
+
+/* 视口外的未加载卡片：骨架微光暂停。
+   这些卡当前不可见（离可视区 > 600px），每帧重绘纯属浪费；
+   一旦进入 600px 预取带，is-offscreen 被移除、动画立即恢复，可见状态与原来完全一致。 */
+.media-card.is-offscreen .media-frame:not(.is-loaded)::after {
+  animation-play-state: paused;
+}
+
+.media-frame[data-failed="1"]::after {
+  background: repeating-linear-gradient(
+    45deg,
+    var(--fail-line) 0 6px,
+    transparent 6px 12px
+  );
+  animation: none;
+  opacity: .6;
+}
+
+/* 缩略图不可用时不要在斜纹上再压 prompt / meta，否则文字与纹理糊成一片 */
+.media-card:has(.media-frame[data-failed="1"]) .media-prompt,
+.media-card:has(.media-frame[data-failed="1"]) .media-meta {
+  display: none;
+}
+
+.media-card:has(.media-frame[data-failed="1"]) .media-frame::before {
+  content: "NO PREVIEW";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  color: var(--fail-fg);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  letter-spacing: var(--track-3);
+  white-space: nowrap;
+}
+
+/* 索引编号：左上角等宽小字 */
+.media-index {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  background: var(--media-chip);
+  color: var(--media-fg-dim);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  letter-spacing: var(--track-1);
+  backdrop-filter: blur(3px);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 7px) 100%, 0 100%);
+  pointer-events: none;
+}
+
+/* 标记位：右上角，收藏/敏感/回收 */
+.media-flags {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  pointer-events: none;
+}
+
+.media-flag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  background: var(--media-chip);
+  color: var(--media-fg-dim);
+  backdrop-filter: blur(3px);
+}
+
+.media-flag svg {
+  width: 11px;
+  height: 11px;
+}
+
+.media-flag.is-fav {
+  color: var(--accent);
+}
+
+.media-flag.is-sensitive {
+  color: var(--sensitive);
+}
+
+.media-flag.is-deleted {
+  color: var(--err);
+}
+
+/* ── 6. 敏感遮罩 ────────────────────────────────────────────────────── */
+
+.media-veil {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(6, 6, 6, .82);
+  backdrop-filter: blur(10px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-2) var(--ease-out);
+}
+
+/* 只对「被隐藏」的敏感项显示遮罩：data-nsfw=true 且未解锁 */
+.media-card[data-nsfw="true"] .media-veil {
+  opacity: 1;
+}
+
+.app[data-nsfw="show"] .media-card[data-nsfw="true"] .media-veil,
+.app[data-nsfw="only"] .media-card[data-nsfw="true"] .media-veil {
+  opacity: 0;
+}
+
+/* 遮罩不透明时，卡片文本层必须一起退出可见区（AUD-54）：
+   遮罩与 prompt/meta 同为 z-index:2，而 prompt/meta 在 DOM 里更靠后 ⇒ 之前压在遮罩之上，
+   被「隐藏」的敏感卡仍能读到提示词。这里只让文本层的可见性与遮罩同步，
+   不动遮罩的层叠（.media-index / .media-flags / .media-actions 仍在遮罩之上，保持原设计）。 */
+.media-card[data-nsfw="true"] .media-prompt,
+.media-card[data-nsfw="true"] .media-meta {
+  visibility: hidden;
+}
+
+/* 遮罩透明的两种模式：文本层与遮罩一同恢复 */
+.app[data-nsfw="show"] .media-card[data-nsfw="true"] .media-prompt,
+.app[data-nsfw="show"] .media-card[data-nsfw="true"] .media-meta,
+.app[data-nsfw="only"] .media-card[data-nsfw="true"] .media-prompt,
+.app[data-nsfw="only"] .media-card[data-nsfw="true"] .media-meta {
+  visibility: visible;
+}
+
+.veil-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  color: var(--media-fg-dim);
+  text-align: center;
+  padding: var(--sp-2);
+}
+
+.veil-inner svg {
+  width: 18px;
+  height: 18px;
+  color: var(--sensitive);
+}
+
+.veil-inner .txt {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  letter-spacing: var(--track-4);
+  text-transform: uppercase;
+  color: var(--media-fg);
+}
+
+.veil-inner .sub {
+  font-size: var(--fs-xxs);
+  color: var(--media-fg-dim);
+}
+
+/* ── 7. 多选 ────────────────────────────────────────────────────────── */
+
+.media-check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--media-line-hi);
+  background: rgba(6, 6, 6, .6);
+  border-radius: var(--r-sm);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--dur) var(--ease-out),
+    background var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out);
+}
+
+/* 有标记位时，复选框让到左下 */
+.media-card:has(.media-flag) .media-check {
+  top: auto;
+  bottom: 40px;
+}
+
+.app[data-selectmode="on"] .media-check {
+  opacity: 1;
+}
+
+.app[data-selectmode="on"] .media-flags {
+  opacity: .35;
+}
+
+.media-card[aria-selected="true"] .media-check {
+  background: var(--accent);
+  border-color: var(--accent);
+  opacity: 1;
+}
+
+.media-card[aria-selected="true"] .media-check::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(45deg, transparent 43%, var(--accent-fg) 43%, var(--accent-fg) 52%, transparent 52%),
+    linear-gradient(-45deg, transparent 50%, var(--accent-fg) 50%, var(--accent-fg) 59%, transparent 59%);
+  background-repeat: no-repeat;
+}
+
+/* ── 8. 卡片操作条 ──────────────────────────────────────────────────── */
+
+.media-actions {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 22px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 3px 4px;
+  background: linear-gradient(0deg, var(--media-action-veil), transparent);
+  transform: translate3d(0, 6px, 0);
+  opacity: 0;
+  transition:
+    transform var(--dur-2) var(--ease-out),
+    opacity var(--dur-2) var(--ease-out);
+}
+
+.media-card:hover .media-actions,
+.media-card:focus-within .media-actions {
+  transform: none;
+  opacity: 1;
+}
+
+.media-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  background: var(--media-act-bg);
+  border: 1px solid var(--media-line);
+  border-radius: var(--r-sm);
+  color: var(--media-fg-dim);
+  cursor: pointer;
+  transition:
+    color var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out),
+    background var(--dur) var(--ease-out);
+}
+
+.media-act svg {
+  width: 12px;
+  height: 12px;
+}
+
+.media-act:hover {
+  color: var(--accent-ink);
+  border-color: var(--accent-line);
+  background: var(--media-act-bg-hover);
+}
+
+.media-act[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent-line);
+}
+
+.media-act.is-danger:hover {
+  color: var(--err);
+  border-color: color-mix(in srgb, var(--err) 46%, transparent);
+}
+
+.media-actions .fill {
+  flex: 1 1 auto;
+}
+
+/* ── 9. 卡片文本层 ──────────────────────────────────────────────────── */
+
+.media-prompt {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 22px;
+  padding: 12px 8px 4px;
+  margin: 0;
+  /* 深色主题是压在图片上的黑渐变；浅色主题必须换成白渐变，否则深字压深底不可读 */
+  background: linear-gradient(0deg, var(--media-veil) 30%, transparent);
+  color: var(--media-fg);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  letter-spacing: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  pointer-events: none;
+  transition: opacity var(--dur) var(--ease-out);
+}
+
+/* prompt 与操作条占同一块位置：hover 时让位给操作条，避免文字被按钮盖住 */
+.media-card:hover .media-prompt,
+.media-card:focus-within .media-prompt {
+  opacity: 0;
+}
+
+/* 多选模式：prompt 让位给复选框与批量操作 */
+.app[data-selectmode="on"] .media-prompt {
+  opacity: 0;
+}
+
+.media-meta {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  background: var(--media-meta-bg);
+  color: var(--media-fg-dim);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0;
+  pointer-events: none;
+}
+
+.media-meta .dim {
+  color: var(--media-fg-dim);
+  opacity: .55;
+}
+
+.media-meta .fill {
+  flex: 1 1 auto;
+}
+
+/* ── 10. 空状态 / 加载更多 / 无图态 ────────────────────────────────── */
+
+.more-sentinel,
+.more-foot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  height: 56px;
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  letter-spacing: var(--track-2);
+}
+
+.media-surface .state {
+  padding: var(--sp-10) var(--sp-5);
+}
+
+/* 空态里的扫描底纹 */
+.media-surface .state::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(90deg, var(--line-dim) 1px, transparent 1px),
+    linear-gradient(0deg, var(--line-dim) 1px, transparent 1px);
+  background-size: 44px 44px;
+  opacity: .06;
+  mask-image: radial-gradient(circle at 50% 40%, #000 0%, transparent 62%);
+  -webkit-mask-image: radial-gradient(circle at 50% 40%, #000 0%, transparent 62%);
+}
+
+/* ── 11. 骨架卡（首屏占位） ────────────────────────────────────────── */
+
+.skeleton-card {
+  position: relative;
+  aspect-ratio: .72;
+  background: var(--skeleton-bg);
+  border: 1px solid var(--line-dim);
+  border-radius: var(--r);
+  overflow: hidden;
+}
+
+.skeleton-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 40%, var(--skeleton-sweep) 50%, transparent 60%);
+  background-size: 240% 100%;
+  animation: zmd-skeleton-sweep 1.5s linear infinite;
+}
+
+/* ── 12. 响应式 ────────────────────────────────────────────────────── */
+
+@media (max-width: 900px) {
+  .view-grid {
+    grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+    gap: 8px;
+  }
+
+  .media-surface {
+    padding: var(--sp-3) var(--sp-3) var(--sp-8);
+  }
+
+  .tl-group {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-2);
+  }
+
+  .tl-date {
+    position: static;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .tl-date .d {
+    font-size: var(--fs-xl);
+  }
+
+  .tl-date .bar {
+    display: none;
+  }
+
+  .tl-rail {
+    padding-left: var(--sp-3);
+  }
+}
+
+@media (max-width: 560px) {
+  .view-grid,
+  .tl-row {
+    grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+  }
+
+  .media-actions {
+    transform: none;
+    opacity: 1;
+  }
+
+  .media-prompt {
+    display: none;
+  }
+}
+
+/* ── 13. 卡片图层顺序（后出现，覆盖上面各块） ─────────────────────── */
+
+.zmd-card-frame {
+  z-index: 1;
+}
+
+.media-veil {
+  z-index: 2;
+}
+
+.media-prompt {
+  z-index: 2;
+}
+
+.media-meta {
+  z-index: 2;
+}
+
+.media-index {
+  z-index: 3;
+}
+
+.media-flags {
+  z-index: 3;
+}
+
+.media-actions {
+  z-index: 4;
+}
+
+.media-check {
+  z-index: 5;
+}
+
+/* ── 14. 减弱动效 ──────────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .media-card {
+    animation: none !important;
+  }
+
+  .media-frame img,
+  .media-card,
+  .media-actions {
+    transition: none !important;
+  }
+
+  .media-frame:not(.is-loaded)::after,
+  .skeleton-card::after {
+    animation: none !important;
+  }
+}

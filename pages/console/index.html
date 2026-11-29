@@ -1,0 +1,1178 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark light" />
+  <title>NAI 控制台</title>
+  <link rel="icon" href="./assets/icon/favicon.ico" sizes="any" />
+  <link rel="apple-touch-icon" href="./assets/icon/nai-mark-180.png" />
+  <!-- ═══ ZMD 设计系统（终末地工业语言）· 单一令牌真源 ═══
+       层序：令牌 → 基础 → HUD 图形 → 组件 → 布局 → 动效
+       业务层只消费变量与原子类，不再各自定义颜色/时长。 -->
+  <link rel="stylesheet" href="./zmd/tokens.css?v=zmd20261129" />
+  <link rel="stylesheet" href="./zmd/base.css?v=zmd20261129" />
+  <link rel="stylesheet" href="./zmd/hud.css?v=zmd20261129" />
+  <link rel="stylesheet" href="./zmd/components.css?v=zmd20261129" />
+  <link rel="stylesheet" href="./zmd/layout.css?v=zmd20261129" />
+  <link rel="stylesheet" href="./zmd/motion.css?v=zmd20261129" />
+
+  <!-- 相册业务层：作用域收在 .app 内（独立页与 console 共用同一份） -->
+  <link rel="stylesheet" href="./album/styles/zmd-album.css?v=zmd20261129" />
+  <link rel="stylesheet" href="./album/styles/zmd-media.css?v=zmd20261129" />
+  <link rel="stylesheet" href="./album/styles/zmd-pages.css?v=zmd20261129" />
+
+  <!-- 外壳与视图业务层 -->
+  <link rel="stylesheet" href="./shell.css?v=zmd20261129" />
+  <link rel="stylesheet" href="./studio/studio.css?v=zmd20261129" />
+  <link rel="stylesheet" href="./studio/studio-panel.css?v=zmd20261129" />
+</head>
+<body>
+  <div class="console" id="console" data-view="studio">
+    <aside class="rail" aria-label="NAI 控制台导航">
+      <div class="rail-brand">
+        <span class="rail-mark" aria-hidden="true">NAI</span>
+        <span class="rail-brand-copy">
+          <b>NAI 控制台</b>
+          <span>CONSOLE / 04</span>
+        </span>
+      </div>
+
+      <nav class="rail-nav" id="rail-nav" aria-label="视图切换">
+        <button class="rail-item is-active" type="button" data-view-button="studio" aria-current="page">
+          <span class="rail-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
+              <circle cx="16" cy="7" r="2" />
+              <circle cx="10" cy="17" r="2" />
+            </svg>
+          </span>
+          <span class="rail-label">生图台</span>
+        </button>
+        <button class="rail-item" type="button" data-view-button="album">
+          <span class="rail-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="7" height="7" rx="1" />
+              <rect x="14" y="3" width="7" height="7" rx="1" />
+              <rect x="3" y="14" width="7" height="7" rx="1" />
+              <rect x="14" y="14" width="7" height="7" rx="1" />
+            </svg>
+          </span>
+          <span class="rail-label">相册</span>
+        </button>
+        <button class="rail-item" type="button" data-view-button="config">
+          <span class="rail-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" />
+            </svg>
+          </span>
+          <span class="rail-label">配置</span>
+        </button>
+
+        <!-- 相册子导航：相册自带的 aside.sidebar 在 console 模式下被
+             `[data-shell="console"] > .sidebar { display:none }` 隐藏，
+             导致「收藏 / 敏感内容 / 数据源 / 回收站」在控制台里没有任何入口。
+             这里在左栏复刻一份，按钮沿用相册已有的 [data-route] / [data-quick]
+             文档级委托，计数由 album/js/shell.js 的 renderChrome 写进 [data-count]。
+             只在相册视图展开，避免三个主视图的位置随切换跳动。 -->
+        <div class="rail-sub" id="rail-sub" role="group" aria-label="相册导航" hidden>
+          <div class="rail-sub-head">相册 / ALBUM</div>
+          <button class="rail-sub-item" type="button" data-route="library">
+            <span class="ico-slot" data-icon="grid" aria-hidden="true"></span>
+            <span class="rail-sub-label">全部资产</span>
+            <span class="rail-sub-count" data-count="nav-count-all">—</span>
+          </button>
+          <button class="rail-sub-item" type="button" data-quick="favorite">
+            <span class="ico-slot" data-icon="star" aria-hidden="true"></span>
+            <span class="rail-sub-label">收藏</span>
+            <span class="rail-sub-count" data-count="nav-count-fav">—</span>
+          </button>
+          <button class="rail-sub-item" type="button" data-quick="nsfw">
+            <span class="ico-slot" data-icon="eye-off" aria-hidden="true"></span>
+            <span class="rail-sub-label">敏感内容</span>
+            <span class="rail-sub-count" data-count="nav-count-nsfw">—</span>
+          </button>
+          <button class="rail-sub-item" type="button" data-route="sources">
+            <span class="ico-slot" data-icon="layers" aria-hidden="true"></span>
+            <span class="rail-sub-label">数据源</span>
+            <span class="rail-sub-count" data-count="nav-count-src">—</span>
+          </button>
+          <button class="rail-sub-item" type="button" data-route="trash">
+            <span class="ico-slot" data-icon="trash" aria-hidden="true"></span>
+            <span class="rail-sub-label">回收站</span>
+            <span class="rail-sub-count" data-count="nav-count-trash">—</span>
+          </button>
+        </div>
+      </nav>
+
+      <div class="rail-foot">
+        <!-- 主题切换：原先只存在于 #view-album 里那个 display:none 的 aside.sidebar 中，
+             控制台里根本点不到。这里给左栏加一个常驻入口，与独立相册页共用同一套 setTheme。 -->
+        <button class="btn is-sm rail-theme-btn" type="button" id="rail-theme" data-tip="明暗主题">
+          <span class="ico-slot" data-icon="auto"></span>
+          <span class="label" data-theme-label>跟随宿主</span>
+        </button>
+        <div class="rail-status" id="rail-status" data-state="booting">
+          <i class="dot" aria-hidden="true"></i>
+          <span id="rail-status-text">连接中</span>
+        </div>
+      </div>
+    </aside>
+
+    <main class="stage" id="stage">
+      <!-- 生图台：test-panel 三件套，经 srcdoc 注入 -->
+      <section class="view" id="view-studio" data-view-panel="studio">
+  <!-- 视野固定的装饰层：工业网格 + 顶部光晕 -->
+  <div class="bg-grid-overlay"></div>
+  <div class="bg-halo-accent"></div>
+
+  <div id="studio-app" class="studio-app">
+    <!-- 背景层：相册同款静态等高线纹理（contour.webp）。
+         挂在 .studio-app 内、用绝对定位撑满内容高度 —— 这样它**随内容一起滚动**，
+         而不是像 fixed 那样钉在视口上。 -->
+    <div class="contour-tex" aria-hidden="true"></div>
+    <!-- 顶部工业战术标题栏 (亚克力毛玻璃 + 大圆角) -->
+    <header class="app-header acrylic-panel">
+      <div class="header-decor-strip"></div>
+      <div class="header-left">
+        <div class="header-logo-box">
+          <div class="logo-rhombus">
+            <span class="logo-inner">EF</span>
+          </div>
+        </div>
+        <div class="header-title-group">
+          <div class="header-tag">
+            <span class="pulse-indicator"></span>
+            <span class="tag-text">ENDFIELD PROTOCOL // SYSTEM 04</span>
+          </div>
+          <h1 class="header-title">NAI 图像合成与测试终端</h1>
+          <p class="header-subtitle">
+            <span class="sub-lead">TALOS-II TOPOLOGY ENGINE</span>
+            <span class="sub-sep">/</span>
+            <span>NAI.STA1N.CN NEURAL INTERFACE</span>
+          </p>
+        </div>
+      </div>
+      <div class="header-right">
+        <!-- 2026-11-29 旧画廊入口已下线，图片浏览改用 astrbot_plugin_gallery（AstrBot 侧栏「相册」）。
+             保留元素与 id 仅为让 app.js 的事件绑定不报空引用，故只做隐藏。 -->
+        <button id="galleryBtn" type="button" class="btn-secondary tactical-btn gallery-entry" hidden style="display:none">
+          <!-- Lucide Images icon, ISC license; see lucide-LICENSE.txt. -->
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m22 11-1.296-1.296a2.4 2.4 0 0 0-3.408 0L11 16"/>
+            <path d="M4 8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2"/>
+            <circle cx="13" cy="7" r="1" fill="currentColor"/>
+            <rect x="8" y="2" width="14" height="14" rx="2"/>
+          </svg>
+          <span>画廊</span>
+        </button>
+        <div class="status-pill-group acrylic-sub">
+          <div class="tech-label">SYS.NET</div>
+          <span id="tokenBadge" class="badge badge-neutral">Token: 校验中...</span>
+          <span id="baseUrlBadge" class="badge badge-info">--</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- 主体内容 -->
+    <main class="app-main">
+      <!-- 左列：提示词 · 画风槽位 · 启动控制 -->
+      <div class="col col-left">
+          <div class="card tactical-card acrylic-card">
+            <div class="card-header acrylic-header">
+              <div class="card-num-box">
+                <span class="card-number">01</span>
+                <span class="card-sec-tag">PRMT</span>
+              </div>
+              <div class="card-title-group">
+                <h2 class="card-title">视觉描述指令 // PROMPT SPEC</h2>
+                <span class="card-sub-code">DIRECTIVES_ENCODING</span>
+              </div>
+            </div>
+
+            <div class="card-body">
+              <!-- NAI 风格提示词 -->
+              <div class="field">
+                <div class="field-header">
+                  <label class="field-label" for="naiPrompt">
+                    <span class="label-bracket">[</span>NAI 风格标签词<span class="label-bracket">]</span>
+                  </label>
+                  <span class="field-tech-tag">RAW_TAGS</span>
+                </div>
+                <div class="input-wrap">
+                  <textarea
+                    id="naiPrompt"
+                    class="textarea acrylic-input"
+                    rows="4"
+                    placeholder="1girl, solo, long silver hair, blue eyes, masterpiece, best quality, tactical jacket"
+                    spellcheck="false"
+                  ></textarea>
+                </div>
+                <div class="field-hint">
+                  <span class="hint-icon">◈</span>
+                  <span>直接输入 SD / NovelAI 标签语法，英文逗号分隔，不经转译原样递送。</span>
+                </div>
+              </div>
+
+              <!-- 自然语言提示词 -->
+              <div class="field">
+                <div class="field-header">
+                  <label class="field-label" for="nlPrompt">
+                    <span class="label-bracket">[</span>自然语言语义描述<span class="label-bracket">]</span>
+                  </label>
+                  <span class="field-tech-tag">NL_TRANSLATE</span>
+                </div>
+                <div class="input-wrap">
+                  <textarea
+                    id="nlPrompt"
+                    class="textarea acrylic-input"
+                    rows="4"
+                    placeholder="银发少女佩戴战术护目镜，站在塔卫二暴风雪中的工业前哨站，电影质感光影"
+                    spellcheck="false"
+                  ></textarea>
+                </div>
+                <div class="field-hint">
+                  <span class="hint-icon">◈</span>
+                  <span>支持中/英文自然语言。系统将调用转译器转为高质量 NAI 标签后与上方合并。</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+        <section class="style-section">
+          <div class="card tactical-card acrylic-card">
+            <div class="card-header acrylic-header">
+              <div class="card-num-box">
+                <span class="card-number">02</span>
+                <span class="card-sec-tag">SLOT</span>
+              </div>
+              <div class="card-title-group">
+                <h2 class="card-title">画风与负面配置 // STYLE &amp; NEGATIVE</h2>
+                <span class="card-sub-code">STYLE_AND_PROMPT_LIBRARY</span>
+              </div>
+            </div>
+
+            <div class="card-body">
+              <div class="field">
+                <label class="field-label">画风槽位 // ARTIST SLOTS</label>
+                <div class="slot-head">
+                  <span>画风名</span>
+                  <span>适用模型</span>
+                  <span>对应画师串</span>
+                  <span></span>
+                </div>
+                <div id="slotRows" class="slot-rows"></div>
+                <div class="slot-actions">
+                  <button id="btnSlotAdd" type="button" class="btn btn-secondary">
+                    <span class="btn-text-wrap"><span class="btn-main-text">＋ 新增槽位</span></span>
+                  </button>
+                  <button id="btnSlotSave" type="button" class="btn btn-primary">
+                    <span class="btn-text-wrap"><span class="btn-main-text">保存槽位</span></span>
+                  </button>
+                  <button id="btnSlotReset" type="button" class="btn btn-secondary">
+                    <span class="btn-text-wrap"><span class="btn-main-text">恢复内置画风</span></span>
+                  </button>
+                </div>
+                <div class="field-hint" id="slotStatus">
+                  正在读取全局画风…
+                </div>
+              </div>
+
+              <div id="styleFields" class="field hidden">
+                <div id="stylePresetField" class="field">
+                  <label class="field-label" for="style">预置风格前缀 // ARTIST PRESET</label>
+                  <div class="select-wrap">
+                    <select id="style" class="select acrylic-input">
+                      <option value="vertical">韩漫小清新风 (Vertical Crisp)</option>
+                      <option value="comicDoujin">漫画同人风 (Comic / Doujin)</option>
+                      <option value="r18">2.5D 唯美风 (Aesthetic 2.5D)</option>
+                      <option value="lolita25d">2.5D 唯美风（萝）</option>
+                      <option value="anime">本子里番风 (Anime Focus)</option>
+                      <option value="galgame">GalGame 风 (Novel CG)</option>
+                      <option value="custom">自定义画师配置 [CUSTOM]</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div id="customArtistsWrapper" class="field hidden">
+                  <label class="field-label" for="customArtists">自定义画师与画质串</label>
+                  <div class="input-wrap">
+                    <textarea
+                      id="customArtists"
+                      class="textarea acrylic-input"
+                      rows="3"
+                      placeholder="masterpiece, best quality, artist:xxx, intricate details..."
+                      spellcheck="false"
+                    ></textarea>
+                  </div>
+                </div>
+              </div>
+
+              <div class="field">
+                <div class="field-header">
+                  <label class="field-label" for="negative">负面抑制词 // NEGATIVE PROMPT</label>
+                  <button id="loadDefaultNegative" type="button" class="btn-link">
+                    <span class="link-icon">⚡</span> 载入战术预置负面
+                  </button>
+                </div>
+                <div class="input-wrap">
+                  <textarea
+                    id="negative"
+                    class="textarea acrylic-input"
+                    rows="3"
+                    placeholder="留空则调用系统默认抑制词集..."
+                    spellcheck="false"
+                  ></textarea>
+                </div>
+                <div class="field-hint">
+                  <span id="negativeHint">填入需剔除的畸变特征与不良画质标签</span>
+                </div>
+              </div>
+
+              <div class="field">
+                <label class="field-label">法典检索 // GRIMOIRE LOOKUP</label>
+                <div class="grimoire-search-row">
+                  <input
+                    id="grimQuery"
+                    class="input acrylic-input"
+                    type="text"
+                    placeholder="中文关键词，如 死库水 / 旗袍 / 自拍 / 丝袜"
+                  />
+                  <button id="btnGrimSearch" type="button" class="btn btn-primary">
+                    <span class="btn-text-wrap"><span class="btn-main-text">检索</span></span>
+                  </button>
+                </div>
+                <div id="grimResults" class="grimoire-results"></div>
+                <div class="field-hint grimoire-hint">
+                  需要在插件设置里打开「启用内置法典词库」才能检索；聊天里也可以直接用
+                  <code>【法典:词条名】</code> 让生图自动展开成实测标签。
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+          <!-- 战术执行控制条 -->
+          <div class="action-bar-container">
+            <div class="action-bar">
+              <button id="generateBtn" type="button" class="btn-primary btn-lg tactical-btn">
+                <div class="btn-icon-wrap">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="icon-sm">
+                    <polygon points="5 3 19 12 5 21 5 3"/>
+                  </svg>
+                </div>
+                <div class="btn-text-wrap">
+                  <span class="btn-main-text">EXECUTE // 启动生图</span>
+                  <span class="btn-sub-text">CTRL + ENTER</span>
+                </div>
+              </button>
+
+              <button id="trialBtn" type="button" class="btn-trial tactical-btn" disabled>
+                <div class="btn-icon-wrap">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="icon-sm">
+                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+                  </svg>
+                </div>
+                <div class="btn-text-wrap">
+                  <span class="btn-main-text">TRIAL // 试用生成</span>
+                </div>
+              </button>
+
+              <button id="resetBtn" type="button" class="btn-secondary tactical-btn">
+                <span class="btn-icon-symbol">↺</span>
+                <span>重置参数</span>
+              </button>
+            </div>
+
+            <!-- 试用状态提示条 -->
+            <div id="trialStatus" class="trial-status-bar acrylic-sub hidden">
+              <div class="status-led led-amber"></div>
+              <span id="trialStatusText" class="trial-status-text"></span>
+            </div>
+
+            <!-- 底部鸣谢 -->
+            <div class="trial-credit">
+              <div class="credit-badge">ACK</div>
+              <span>感谢 @啊·羽绒服 提供的免费试用额度密钥支持</span>
+            </div>
+          </div>
+
+      </div>
+
+      <!-- 中列：调用格式 · 采样矩阵 · 用量 -->
+      <div class="col col-mid">
+          <div class="card tactical-card acrylic-card">
+            <div class="card-header acrylic-header">
+              <div class="card-num-box">
+                <span class="card-number">03</span>
+                <span class="card-sec-tag">FMT</span>
+              </div>
+              <div class="card-title-group">
+                <h2 class="card-title">调用格式 // CALL FORMAT</h2>
+                <span class="card-sub-code">TRANSPORT_SELECT</span>
+              </div>
+            </div>
+
+            <div class="card-body">
+              <!-- 分段式切换：传统 GET vs OpenAI 兼容 -->
+              <div class="format-toggle-group" id="callFormat">
+                <button type="button" class="format-toggle-btn active" data-format="direct">
+                  <span class="format-toggle-dot"></span>
+                  <span class="format-toggle-label">NAI 直连</span>
+                  <span class="format-toggle-sub">传统 GET 接口</span>
+                </button>
+                <button type="button" class="format-toggle-btn" data-format="openai">
+                  <span class="format-toggle-dot"></span>
+                  <span class="format-toggle-label">官方协议接口</span>
+                  <span class="format-toggle-sub">/ai 原生端点</span>
+                </button>
+              </div>
+              <div class="field-hint" style="margin-top: 10px;">
+                <span class="hint-icon">◈</span>
+                <span id="callFormatHint">直连 nai.sta1n.cn 原生接口生成。</span>
+              </div>
+              <div id="openaiConfigStatus" class="openai-config-status hidden">
+                <span class="status-dot error"></span>
+                <span id="openaiConfigStatusText">未配置官方协议接口</span>
+              </div>
+
+              <!-- 官方协议渠道选择（仅官方协议格式显示） -->
+              <div id="openaiChannelWrap" class="field hidden" style="margin-top: 10px;">
+                <div class="field-header">
+                  <label class="field-label">官方协议渠道 // API CHANNEL</label>
+                  <button id="openaiSetDefaultChannelBtn" type="button" class="btn-link hidden">
+                    <span class="link-icon">★</span> 设为全局默认
+                  </button>
+                </div>
+                <div class="channel-toggle-group" id="openaiChannelGroup"></div>
+                <div class="field-hint">
+                  <span class="hint-icon">◈</span>
+                  <span id="openaiChannelHint">可在主/备渠道间临时切换；点击「设为全局默认」会同步到插件设置。</span>
+                </div>
+              </div>
+
+              <!-- 参考图上传（仅 OpenAI 兼容格式显示，最多 8 张） -->
+              <div id="refUploadWrap" class="field hidden">
+                <div class="field-header">
+                  <label class="field-label" for="refFile">参考图 // REFERENCE IMAGES</label>
+                  <span id="refCountTag" class="field-tech-tag">0 / 8</span>
+                </div>
+                <div class="input-wrap">
+                  <input
+                    id="refFile"
+                    type="file"
+                    class="input acrylic-input"
+                    accept="image/png,image/jpeg,image/webp"
+                    multiple
+                  />
+                </div>
+                <div id="refGridWrap" class="ref-grid-wrap hidden">
+                  <div id="refGrid" class="ref-grid"></div>
+                  <button id="refRemove" type="button" class="btn-link">
+                    <span class="link-icon">✕</span> 移除全部参考图
+                  </button>
+                </div>
+                <div class="field-hint">
+                  <span class="hint-icon">◈</span>
+                  <span>可一次选择多张参考图（最多 8 张）。Vibe / 精准参考模式下每张参考图可单独设置强度，精准参考模式还可逐张指定描述；img2img 仅使用第一张。</span>
+                </div>
+              </div>
+
+              <!-- 重绘强度（仅 OpenAI 兼容格式 + img2img 模式显示） -->
+              <div id="refStrengthWrap" class="field hidden">
+                <label class="field-label" for="refStrength">重绘强度 // STRENGTH</label>
+                <div class="input-wrap">
+                  <input
+                    id="refStrength"
+                    type="number"
+                    class="input acrylic-input"
+                    min="0"
+                    max="1"
+                    step="0.05"
+                    value="0.7"
+                  />
+                </div>
+                <div class="field-hint">
+                  <span class="hint-icon">◈</span>
+                  <span>仅 img2img 模式使用（0-1），越小越贴近原图；Vibe / 精准参考的强度请在各参考图上单独设置。</span>
+                </div>
+              </div>
+
+              <!-- 参考图使用模式（仅 OpenAI 兼容格式显示） -->
+              <div id="refModeWrap" class="field hidden">
+                <label class="field-label" for="refMode">参考图使用模式 // REF MODE</label>
+                <div class="select-wrap">
+                  <select id="refMode" class="select acrylic-input">
+                    <option value="vibe">Vibe 参考（风格/角色参考）</option>
+                    <option value="img2img">img2img（图生图重绘）</option>
+                    <option value="director">精准参考（director）</option>
+                  </select>
+                </div>
+                <div class="field-hint">
+                  <span class="hint-icon">◈</span>
+                  <span>vibe：风格/角色氛围参考（仅 V4.5，支持多张）；img2img：图生图重绘（仅取第一张）；director：精准参考（V4.5 与 V5 均支持，可多张并逐图设权重）。未上传参考图时本项无效。</span>
+                </div>
+              </div>
+
+              <!-- img2img 附加噪声（仅 OpenAI 兼容格式 + img2img 模式显示） -->
+              <div id="refNoiseWrap" class="field hidden">
+                <label class="field-label" for="refNoise">附加噪声 // NOISE</label>
+                <div class="input-wrap">
+                  <input
+                    id="refNoise"
+                    type="number"
+                    class="input acrylic-input"
+                    min="0"
+                    max="1"
+                    step="0.05"
+                    value="0.7"
+                  />
+                </div>
+                <div class="field-hint">
+                  <span class="hint-icon">◈</span>
+                  <span>仅 img2img 模式使用的附加噪声强度 (0-1)，随 strength 一并写入 parameters。</span>
+                </div>
+              </div>
+
+              <!-- 随机种子（仅 OpenAI 兼容格式显示） -->
+              <div id="openaiSeedWrap" class="field hidden">
+                <label class="field-label" for="openaiSeed">随机种子 // SEED</label>
+                <div class="input-wrap">
+                  <input
+                    id="openaiSeed"
+                    type="number"
+                    class="input acrylic-input"
+                    min="-1"
+                    step="1"
+                    value="-1"
+                  />
+                </div>
+                <div class="field-hint">
+                  <span class="hint-icon">◈</span>
+                  <span>-1 表示每次随机；填入非负整数可固定种子复现画面。</span>
+                </div>
+              </div>
+
+              <!-- director-tools 图片处理动作（仅 OpenAI 兼容格式显示） -->
+              <div id="directorActionWrap" class="field hidden">
+                <label class="field-label" for="directorAction">图片处理动作 // DIRECTOR TOOLS</label>
+                <div class="select-wrap">
+                  <select id="directorAction" class="select acrylic-input">
+                    <option value="">关闭（常规生图）</option>
+                    <option value="bg-removal">去除背景</option>
+                    <option value="lineart">提取线稿</option>
+                    <option value="sketch">生成草图</option>
+                    <option value="colorize">线稿上色</option>
+                    <option value="emotion">调整人物表情</option>
+                    <option value="declutter">清理画面元素</option>
+                  </select>
+                </div>
+                <div class="field-hint">
+                  <span class="hint-icon">◈</span>
+                  <span>启用后改用 director-tools 模型处理上传的源图片；提示词可留空，但必须上传一张源图。</span>
+                </div>
+              </div>
+
+              <!-- 多角色坐标控制（仅 OpenAI 兼容格式显示，§7） -->
+              <div id="charListWrap" class="field hidden">
+                <label class="field-label">多角色坐标 // CHARACTERS</label>
+                <div id="charList" class="char-list"></div>
+                <button id="charAdd" type="button" class="btn-link">
+                  <span class="link-icon">＋</span> 添加角色
+                </button>
+                <div class="field-hint">
+                  <span class="hint-icon">◈</span>
+                  <span>为每个角色单独写提示词并指定位置（坐标 0-1，x 从左到右、y 从上到下），最多 6 个；建议搭配横向尺寸。留空则不使用坐标控制。</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card tactical-card acrylic-card">
+            <div class="card-header acrylic-header">
+              <div class="card-num-box">
+                <span class="card-number">04</span>
+                <span class="card-sec-tag">SPEC</span>
+              </div>
+              <div class="card-title-group">
+                <h2 class="card-title">生成矩阵配置 // SAMPLING MATRIX</h2>
+                <span class="card-sub-code">PARAM_COORDINATES</span>
+              </div>
+            </div>
+
+            <div class="card-body">
+              <div class="grid-2">
+                <!-- 采样器 -->
+                <div class="field">
+                  <label class="field-label" for="sampler">采样器 // SAMPLER</label>
+                  <div class="select-wrap">
+                    <select id="sampler" class="select acrylic-input">
+                      <option value="k_dpmpp_2m_sde">DPM++ 2M SDE</option>
+                      <option value="k_dpmpp_2m">DPM++ 2M</option>
+                      <option value="k_dpmpp_sde">DPM++ SDE</option>
+                      <option value="k_dpmpp_2s_ancestral">DPM++ 2S Ancestral</option>
+                      <option value="k_euler_ancestral">Euler Ancestral</option>
+                      <option value="k_euler">Euler</option>
+                      <option value="ddim">DDIM (仅 NAI 3)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <!-- 画幅与分辨率 -->
+                <div class="field">
+                  <label class="field-label" for="size">画幅比例 // RESOLUTION</label>
+                  <div class="select-wrap">
+                    <select id="size" class="select acrylic-input">
+                      <option value="竖图">竖图(-1)</option>
+                      <option value="横图">横图(-1)</option>
+                      <option value="方图">方图(-1)</option>
+                      <option value="2K竖图">2K竖图(-15)</option>
+                      <option value="2K横图">2K横图(-15)</option>
+                      <option value="2K方图">2K方图(-15)</option>
+                      <option value="4K竖图">4K竖图(-25)</option>
+                      <option value="4K横图">4K横图(-25)</option>
+                      <option value="4K方图">4K方图(-25)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <!-- 步数 -->
+                <div class="field">
+                  <label class="field-label" for="steps">迭代步数 // STEPS</label>
+                  <div class="input-wrap">
+                    <input id="steps" type="number" class="input acrylic-input" min="1" max="50" value="24" />
+                  </div>
+                  <div id="costBadge" class="cost-badge hidden">点数预估</div>
+                </div>
+
+                <!-- Scale -->
+                <div class="field">
+                  <label class="field-label" for="scale">Prompt 引导 // SCALE</label>
+                  <div class="input-wrap">
+                    <input id="scale" type="number" class="input acrylic-input" min="0" max="20" step="0.5" value="6" />
+                  </div>
+                </div>
+
+                <!-- CFG Rescale -->
+                <div class="field">
+                  <label class="field-label" for="cfg">CFG Rescale 缩放</label>
+                  <div class="input-wrap">
+                    <input id="cfg" type="number" class="input acrylic-input" min="0" max="1" step="0.05" value="1" />
+                  </div>
+                </div>
+
+                <!-- 噪声调度 -->
+                <div class="field">
+                  <label class="field-label" for="noiseSchedule">噪声调度 // SCHEDULE</label>
+                  <div class="select-wrap">
+                    <select id="noiseSchedule" class="select acrylic-input">
+                      <option value="karras">karras</option>
+                      <option value="native">native</option>
+                      <option value="exponential">exponential</option>
+                      <option value="polyexponential">polyexponential</option>
+                    </select>
+                  </div>
+                </div>
+
+                <!-- 模型版本 -->
+                <div class="field">
+                  <label class="field-label" for="model">核心模型 // MODEL</label>
+                  <div class="select-wrap">
+                    <select id="model" class="select acrylic-input">
+                      <option value="nai-diffusion-4-5-full">V4.5 完整版 [4.5_FULL]</option>
+                      <option value="nai-diffusion-5-full">V5 完整版 [5.0_FULL]</option>
+                    </select>
+                  </div>
+                </div>
+
+                <!-- 生成张数 -->
+                <div class="field">
+                  <label class="field-label" for="count">批量批次 // BATCH</label>
+                  <div class="select-wrap">
+                    <select id="count" class="select acrylic-input">
+                      <option value="1">1 UNIT (单张)</option>
+                      <option value="2">2 UNITS (双联)</option>
+                      <option value="4">4 UNITS (四联)</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+        <section class="usage-section">
+          <div class="card tactical-card usage-card acrylic-card">
+            <div class="card-header usage-card-header acrylic-header">
+              <div class="card-num-box">
+                <span class="card-number">05</span>
+                <span class="card-sec-tag">USAG</span>
+              </div>
+              <div class="card-title-group">
+                <h2 class="card-title">点数用量台账 // USAGE LEDGER</h2>
+                <span class="card-sub-code">COST_PER_DAY</span>
+              </div>
+              <div class="usage-header-actions">
+                <div class="usage-range-switch" id="usageRangeSwitch">
+                  <button type="button" class="usage-range-btn is-active" data-days="7">7D</button>
+                  <button type="button" class="usage-range-btn" data-days="30">30D</button>
+                  <button type="button" class="usage-range-btn" data-days="90">90D</button>
+                </div>
+                <button id="usageRefreshBtn" type="button" class="btn-secondary tactical-btn btn-sm">
+                  <span class="btn-icon-symbol">↻</span>
+                  <span>REFRESH</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="card-body usage-body acrylic-inner">
+              <div id="usageSummary" class="usage-summary"></div>
+              <div id="usageChartWrap" class="usage-chart-wrap">
+                <div id="usageChart" class="usage-chart"></div>
+              </div>
+              <div id="usageBreakdown" class="usage-breakdown"></div>
+              <div id="usageEmpty" class="usage-empty hidden">
+                暂无消耗记录 —— 成功生图后会按上游档位表自动累计点数。
+              </div>
+              <div id="usageDisabled" class="usage-empty hidden">
+                点数用量统计已关闭，可在插件设置中开启「点数用量统计」。
+              </div>
+              <div id="usageError" class="usage-empty hidden"></div>
+            </div>
+          </div>
+        </section>
+
+      </div>
+
+      <!-- 右列：结果监视器（图片占整列） -->
+      <div class="col col-right">
+        <section class="result-section">
+          <div class="card tactical-card result-card acrylic-card">
+            <div class="card-header result-card-header acrylic-header">
+              <div class="card-num-box">
+                <span class="card-number">06</span>
+                <span class="card-sec-tag">DISP</span>
+              </div>
+              <div class="card-title-group">
+                <h2 class="card-title">视觉合成监视器 // SYNTH MONITOR</h2>
+                <span class="card-sub-code">OUTPUT_FEED</span>
+              </div>
+              <div class="result-header-badge">
+                <span id="resultMeta" class="badge badge-tech-success hidden"></span>
+              </div>
+            </div>
+
+            <div class="card-body result-body acrylic-inner">
+              <!-- 空状态：战术待命界面 -->
+              <div id="emptyState" class="empty-state">
+                <div class="tactical-hud-radar">
+                  <div class="radar-circle-outer"></div>
+                  <div class="radar-circle-inner"></div>
+                  <div class="radar-cross-h"></div>
+                  <div class="radar-cross-v"></div>
+                  <div class="radar-scanner"></div>
+                  <div class="radar-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon-xl">
+                      <rect x="3" y="3" width="18" height="18" rx="4"/>
+                      <circle cx="8.5" cy="8.5" r="1.5"/>
+                      <path d="M21 15l-5-5L5 21"/>
+                    </svg>
+                  </div>
+                </div>
+                <div class="empty-text-wrap">
+                  <div class="empty-badge">STANDBY // READY</div>
+                  <h3 class="empty-title">图像合成链路待命中</h3>
+                  <p class="empty-desc">配置左侧指令与矩阵参数，点击“启动生图”以激活神经渲染管道。</p>
+                </div>
+              </div>
+
+              <!-- 加载状态：终末地战术进度扫描 -->
+              <div id="loadingState" class="loading-state hidden">
+                <div class="tactical-loader">
+                  <div class="loader-hex-grid">
+                    <div class="hex-block b1"></div>
+                    <div class="hex-block b2"></div>
+                    <div class="hex-block b3"></div>
+                    <div class="hex-block b4"></div>
+                  </div>
+                  <div class="loader-ring"></div>
+                </div>
+                <div class="loading-info">
+                  <div class="loading-tag">PROCESSING // 运算中</div>
+                  <p class="loading-text" id="loadingText">正在转译语义并生成图片...</p>
+                  <div class="loading-bar-wrap">
+                    <div class="loading-bar-inner"></div>
+                  </div>
+                  <p class="loading-hint">NEURAL SYNTHESIS · 预计耗时 10-60 秒</p>
+                </div>
+              </div>
+
+              <!-- 错误状态：警报战术卡 -->
+              <div id="errorState" class="error-state hidden">
+                <div class="error-tactical-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="icon-lg">
+                    <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+                    <line x1="12" y1="9" x2="12" y2="13"/>
+                    <line x1="12" y1="17" x2="12.01" y2="17"/>
+                  </svg>
+                </div>
+                <div class="error-tag">ALERT // 执行中断</div>
+                <h3 class="error-title">图像渲染管线响应异常</h3>
+                <p id="errorMsg" class="error-msg"></p>
+                <button id="retryBtn" type="button" class="btn-primary btn-sm tactical-btn retry-btn">
+                  <span>RETRY // 重试执行</span>
+                </button>
+              </div>
+
+              <!-- 图片渲染结果网格 -->
+              <div id="resultGrid" class="result-grid hidden"></div>
+
+              <!-- 合并步骤战术流 -->
+              <div id="mergeInfo" class="merge-info acrylic-card hidden">
+                <div class="merge-info-header acrylic-header">
+                  <div class="merge-header-left">
+                    <span class="merge-dot"></span>
+                    <span class="merge-title-text">PROMPT TRANSFORMATION PIPELINE // 指令流转链路</span>
+                  </div>
+                  <span class="merge-tag">CHAIN.OK</span>
+                </div>
+                <div class="merge-steps" id="mergeSteps"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+      </div>
+    </main>
+  </div>
+
+  <dialog id="galleryDialog" class="gallery-dialog" aria-labelledby="galleryTitle">
+    <div class="gallery-header">
+      <button id="galleryBack" type="button" class="gallery-icon-btn hidden" title="返回画廊" aria-label="返回画廊">
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m15 18-6-6 6-6"/>
+          <path d="M20 12H9"/>
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+        </svg>
+      </button>
+      <div class="gallery-heading">
+        <h2 id="galleryTitle" class="gallery-title">画廊</h2>
+        <p id="galleryHint" class="gallery-hint"></p>
+      </div>
+      <a id="galleryDownload" class="btn-secondary tactical-btn gallery-download hidden" title="下载原图" aria-label="下载原图" download>
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 15V3"/>
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <path d="m7 10 5 5 5-5"/>
+        </svg>
+        <span>下载</span>
+      </a>
+      <button id="galleryDelete" type="button" class="gallery-icon-btn gallery-delete-btn hidden" title="删除图片" aria-label="删除图片">
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 6h18"/>
+          <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
+          <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+        </svg>
+      </button>
+      <button id="galleryRefresh" type="button" class="gallery-icon-btn" title="刷新画廊" aria-label="刷新画廊">
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/>
+          <path d="M21 3v5h-5"/>
+          <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/>
+          <path d="M8 16H3v5"/>
+        </svg>
+      </button>
+      <button id="galleryClose" type="button" class="gallery-icon-btn" title="关闭画廊" aria-label="关闭画廊">
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 6 6 18"/>
+          <path d="m6 6 12 12"/>
+        </svg>
+      </button>
+    </div>
+    <div class="gallery-toolbar">
+      <div class="gallery-search-wrap">
+        <input id="gallerySearch" type="search" class="input acrylic-input gallery-search-input" placeholder="按提示词或文件名搜索画廊…" aria-label="搜索画廊" />
+        <button id="gallerySearchClear" type="button" class="btn-secondary tactical-btn btn-sm hidden">清除</button>
+      </div>
+    </div>
+    <div class="gallery-body">
+      <p id="galleryStatus" class="gallery-status" role="status"></p>
+      <div id="galleryGrid" class="gallery-grid"></div>
+      <div id="galleryViewer" class="gallery-viewer hidden">
+        <div class="gallery-image-stage">
+          <img id="galleryOriginal" alt="画廊原图" />
+          <nav class="gallery-image-nav" aria-label="图片浏览">
+            <button id="galleryImagePrev" type="button" class="gallery-icon-btn" title="上一张" aria-label="上一张">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m15 18-6-6 6-6"/>
+              </svg>
+            </button>
+            <span id="galleryImageInfo" class="gallery-hint" aria-live="polite"></span>
+            <button id="galleryImageNext" type="button" class="gallery-icon-btn" title="下一张" aria-label="下一张">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m9 18 6-6-6-6"/>
+              </svg>
+            </button>
+          </nav>
+        </div>
+        <aside class="gallery-prompt-panel">
+          <div class="gallery-prompt-head">
+            <h3 class="gallery-prompt-title">提示词</h3>
+            <div class="gallery-prompt-actions">
+              <button id="galleryApplyPrompt" type="button" class="btn-secondary tactical-btn btn-sm" title="将提示词和已保存参数填入面板">填入面板</button>
+              <button id="galleryCopyPrompt" type="button" class="gallery-copy-btn" title="复制提示词" aria-label="复制提示词">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="8" y="8" width="13" height="13" rx="2"/>
+                  <path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+          <p id="galleryPrompt" class="gallery-prompt"></p>
+          <div id="galleryMetaList" class="gallery-meta-list hidden"></div>
+        </aside>
+      </div>
+    </div>
+    <div id="galleryPager" class="gallery-pager">
+      <span id="galleryPageInfo" class="gallery-hint"></span>
+      <button id="galleryPrev" type="button" class="gallery-icon-btn" title="上一页" aria-label="上一页">
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m15 18-6-6 6-6"/>
+        </svg>
+      </button>
+      <button id="galleryNext" type="button" class="gallery-icon-btn" title="下一页" aria-label="下一页">
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m9 18 6-6-6-6"/>
+        </svg>
+      </button>
+    </div>
+  </dialog>
+
+  
+      </section>
+
+      <!-- 相册：gallery 整目录，经 srcdoc 注入 -->
+      <section class="view" id="view-album" data-view-panel="album" hidden>
+  <div class="corner is-tl" aria-hidden="true"></div>
+  <div class="corner is-br" aria-hidden="true"></div>
+
+  <!-- ===================== 应用骨架 ===================== -->
+  <div class="app" id="app" data-shell="console"
+       data-nsfw="hide"
+       data-sidebar="expanded"
+       data-inspector="open"
+       data-selectmode="off"
+       data-drawer="closed">
+
+    <!-- 顶栏 -->
+    <header class="topbar" id="topbar">
+      <div class="topbar-brand">
+        <div class="brand-mark" aria-hidden="true">档</div>
+        <div class="brand-text">
+          <b>Gallery</b>
+          <span>Archive / 0.2</span>
+        </div>
+      </div>
+
+      <nav class="crumbs" aria-label="位置">
+        <button class="crumb" type="button" data-action="go-home" id="crumb-root">相册</button>
+        <span class="sep" aria-hidden="true">/</span>
+        <span class="crumb is-current" id="crumb-current">全部资产</span>
+      </nav>
+
+      <div class="topbar-center">
+        <label class="field searchbar" id="search-field">
+          <span class="ico-slot" data-icon="search" aria-hidden="true"></span>
+          <input id="search-input" type="search" autocomplete="off" spellcheck="false"
+                 placeholder="搜索提示词 / 文件名 / 模型" aria-label="搜索资产">
+          <span class="zmd-scan-ticks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+          <span class="field-hint" aria-hidden="true">/</span>
+          <i class="corner-tick tl" aria-hidden="true"></i>
+          <i class="corner-tick tr" aria-hidden="true"></i>
+          <i class="corner-tick bl" aria-hidden="true"></i>
+          <i class="corner-tick br" aria-hidden="true"></i>
+        </label>
+      </div>
+
+      <div class="topbar-right">
+        <div class="sys-status" id="sys-status" data-state="ready" role="status" aria-live="polite">
+          <i class="dot" aria-hidden="true"></i>
+          <span class="sys-text" id="sys-text">就绪</span>
+        </div>
+        <button class="btn is-icon is-sm is-quiet" type="button" id="btn-palette"
+                aria-label="命令面板" data-tip="命令面板 ⌘K">
+          <span class="ico-slot" data-icon="command"></span>
+        </button>
+        <button class="btn is-icon is-sm is-quiet" type="button" id="btn-refresh"
+                aria-label="重新扫描" data-tip="重新扫描 ⌘R">
+          <span class="ico-slot" data-icon="refresh"></span>
+        </button>
+        <button class="btn is-icon is-sm is-quiet" type="button" id="btn-sidebar"
+                aria-label="折叠侧栏" data-tip="折叠侧栏 ⌘\\">
+          <span class="ico-slot" data-icon="sidebar"></span>
+        </button>
+      </div>
+      <div class="scanline" id="scanline" aria-hidden="true"></div>
+    </header>
+
+    <!-- 侧栏 -->
+    <aside class="sidebar" id="sidebar" aria-label="模块导航">
+      <nav class="nav-group" aria-label="浏览">
+        <div class="nav-group-label">浏览 / Browse</div>
+        <button class="nav-item" type="button" data-route="library" aria-current="page">
+          <span class="ico-slot" data-icon="grid"></span>
+          <span class="label">全部资产</span>
+          <span class="count" id="nav-count-all">—</span>
+          <i class="mini-dot" aria-hidden="true"></i>
+        </button>
+        <button class="nav-item" type="button" data-quick="favorite">
+          <span class="ico-slot" data-icon="star"></span>
+          <span class="label">收藏</span>
+          <span class="count" id="nav-count-fav">—</span>
+        </button>
+        <button class="nav-item" type="button" data-quick="nsfw">
+          <span class="ico-slot" data-icon="eye-off"></span>
+          <span class="label">敏感内容</span>
+          <span class="count" id="nav-count-nsfw">—</span>
+        </button>
+      </nav>
+
+      <nav class="nav-group" aria-label="系统">
+        <div class="nav-group-label">系统 / System</div>
+        <button class="nav-item" type="button" data-route="sources">
+          <span class="ico-slot" data-icon="layers"></span>
+          <span class="label">数据源</span>
+          <span class="count" id="nav-count-src">—</span>
+        </button>
+        <button class="nav-item" type="button" data-route="trash">
+          <span class="ico-slot" data-icon="trash"></span>
+          <span class="label">回收站</span>
+          <span class="count" id="nav-count-trash">—</span>
+        </button>
+      </nav>
+
+      <div class="nav-group">
+        <div class="nav-group-label">视图 / View</div>
+        <button class="nav-item" type="button" data-action="toggle-density">
+          <span class="ico-slot" data-icon="sliders"></span>
+          <span class="label" id="density-label">标准密度</span>
+          <span class="idx" id="density-idx" aria-hidden="true">M</span>
+        </button>
+      </div>
+
+      <div class="rail-foot">
+        <div class="storage-card" id="storage-card">
+          <div class="row"><span>库容量</span><b id="rail-bytes">—</b></div>
+          <div class="meter" id="rail-meter" title="索引字节数"><i style="--v:0%"></i></div>
+          <div class="row is-dim"><span>缓存</span><b id="rail-cache">—</b></div>
+        </div>
+        <div class="rail-tools">
+          <button class="btn is-sm" type="button" id="btn-theme" data-tip="明暗主题">
+            <span class="ico-slot" data-icon="auto"></span>
+            <span class="label" id="theme-label">跟随宿主</span>
+          </button>
+          <button class="btn is-sm" type="button" id="btn-inspector" aria-pressed="true">
+            <span class="ico-slot" data-icon="panel"></span>
+            <span class="label">属性面板</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 主工作区 -->
+    <main class="main" id="main">
+      <div class="page-head" id="page-head"></div>
+      <div class="toolbar" id="toolbar"></div>
+      <div class="workarea" id="workarea">
+        <div class="scroll-progress" id="scroll-progress" aria-hidden="true"></div>
+        <div class="scroll" id="scroll" tabindex="-1">
+          <div class="content-rail" id="content"></div>
+        </div>
+      </div>
+      <div class="selection-bar" id="selection-bar" role="region" aria-label="批量操作"></div>
+    </main>
+
+    <!-- 右侧检查器 -->
+    <aside class="inspector" id="inspector" aria-label="属性与筛选">
+      <div class="inspector-head">
+        <span class="u-label" id="inspector-title">Inspector</span>
+        <button class="btn is-icon is-quiet is-sm" type="button" id="btn-inspector-close"
+                aria-label="关闭属性面板" data-tip="关闭面板">
+          <span class="ico-slot" data-icon="chevron-right"></span>
+        </button>
+      </div>
+      <div class="inspector-body" id="inspector-body"></div>
+    </aside>
+
+    <!-- 状态栏 -->
+    <footer class="statusbar" id="statusbar">
+      <span class="seg" id="status-state"><i class="dot"></i><span id="status-state-text">READY</span></span>
+      <span class="seg optional" id="status-scan" hidden>
+        <span class="scanbar" aria-hidden="true"></span>
+        <span>SCANNING</span>
+        <i class="zmd-wave-live" aria-hidden="true"></i>
+      </span>
+      <span class="seg optional"><span>ASSETS</span><b data-count="total" id="status-total">0</b></span>
+      <span class="seg optional"><span>VISIBLE</span><b data-count="filtered" id="status-filtered">0</b></span>
+      <span class="seg optional"><span>SENSITIVE</span><b data-count="nsfw" id="status-nsfw">0</b></span>
+      <span class="fill"></span>
+      <span class="seg" id="status-selected" hidden><span>SELECTED</span><b data-count="selected" id="status-selected-n">0</b></span>
+      <span class="seg optional" id="status-hints">
+        <kbd>⌘K</kbd><span>命令</span>
+        <kbd>␣</kbd><span>预览</span>
+        <kbd>F</kbd><span>收藏</span>
+      </span>
+    </footer>
+
+    <div class="drawer-scrim" id="drawer-scrim" aria-hidden="true"></div>
+  </div>
+
+  <!-- 启动屏 -->
+  <div class="boot" id="boot" aria-hidden="true">
+    <div class="boot-mark">档</div>
+    <div class="boot-title">Archive Terminal</div>
+    <div class="boot-meter" aria-hidden="true"></div>
+    <div class="boot-sub" id="boot-sub">Initializing Index…</div>
+  </div>
+
+  
+      </section>
+
+      <!-- 配置：壳内原生渲染，不走 iframe -->
+      <section class="view" id="view-config" data-view-panel="config" hidden>
+        <header class="cfg-topbar">
+          <div class="cfg-heading">
+            <span class="cfg-eyebrow">CONFIG / SCHEMA</span>
+            <h1>插件配置</h1>
+            <p class="cfg-meta" id="cfg-meta">读取中…</p>
+          </div>
+          <div class="cfg-tools">
+            <label class="cfg-search">
+              <svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6">
+                <circle cx="8.6" cy="8.6" r="4.9" />
+                <path d="m12.4 12.4 4 4" stroke-linecap="round" />
+              </svg>
+              <input id="cfg-search" type="search" placeholder="搜索配置项 / 键名 / 说明" autocomplete="off" aria-label="搜索配置" />
+            </label>
+            <button id="cfg-expand" class="btn is-soft" type="button">展开全部</button>
+            <button id="cfg-collapse" class="btn is-soft" type="button">收起全部</button>
+            <span id="cfg-dirty" class="cfg-dirty" hidden></span>
+            <button id="cfg-revert" class="btn is-soft" type="button" hidden>撤销</button>
+            <button id="cfg-save" class="btn is-primary" type="button" disabled>保存</button>
+          </div>
+        </header>
+        <div class="cfg-body" id="cfg-list" aria-live="polite"></div>
+      </section>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <!-- 宿主会把 /api/plugin/page/bridge-sdk.js 重写成带 asset_token 的地址，
+       已存在时不再重复注入；必须排在 shell.js 之前。 -->
+  <script src="/api/plugin/page/bridge-sdk.js"></script>
+  <script src="./studio/app.js?v=20261129031722"></script>
+  <script type="module" src="./album/js/app.js?v=20261129031722"></script>
+  <script src="./shell.js?v=20261129031722"></script>
+</body>
+</html>

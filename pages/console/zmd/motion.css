@@ -1,0 +1,591 @@
+/* ============================================================================
+ * zmd/motion.css — 动效系统层
+ *
+ * 设计优先级（用户定）：视觉表现力 > 空间沉浸感 > 交互反馈细节 > 性能成本。
+ * 因此这里允许：
+ *   · 多属性组合（transform + opacity + clip-path + filter）
+ *   · 分层错峰（stagger）
+ *   · 长周期环境动效（14s~22s，极低对比度）
+ * 但坚持：
+ *   · 只动合成友好属性，不碰 width/height/top/left
+ *   · 动画必须可中断（transition 优先于 animation；animation 用 forwards 且可被覆盖）
+ *   · prefers-reduced-motion 下全部降级为瞬时
+ *
+ * 命名：zmd-<作用>-<动作>
+ * ========================================================================== */
+
+/* ── 1. 环境级（低频、极淡、不干扰操作） ──────────────────────────────── */
+
+@keyframes zmd-contour-drift {
+  0% {
+    background-position: 50% 0, 0 0;
+  }
+  50% {
+    background-position: 50% -18px, 0 0;
+  }
+  100% {
+    background-position: 50% 0, 0 0;
+  }
+}
+
+@keyframes zmd-grid-breathe {
+  0%,
+  100% {
+    opacity: var(--tex-grid);
+  }
+  50% {
+    opacity: calc(var(--tex-grid) + .018);
+  }
+}
+
+@keyframes zmd-rain {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 0 -640px;
+  }
+}
+
+@keyframes zmd-halo-pulse {
+  0%,
+  100% {
+    opacity: .35;
+    transform: scale(1);
+  }
+  50% {
+    opacity: .62;
+    transform: scale(1.06);
+  }
+}
+
+/* ── 2. 状态灯 ────────────────────────────────────────────────────────── */
+
+@keyframes zmd-led-breathe {
+  0%,
+  100% {
+    filter: brightness(1);
+  }
+  50% {
+    filter: brightness(1.45);
+  }
+}
+
+@keyframes zmd-led-alert {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: .28;
+  }
+}
+
+@keyframes zmd-led-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: .35;
+  }
+}
+
+/* ── 3. 扫描 / 光带 / 定位 ────────────────────────────────────────────── */
+
+@keyframes zmd-scan-drop {
+  0% {
+    top: 0;
+    opacity: 0;
+  }
+  4% {
+    opacity: .5;
+  }
+  46% {
+    opacity: .5;
+  }
+  52% {
+    top: 100%;
+    opacity: 0;
+  }
+  100% {
+    top: 100%;
+    opacity: 0;
+  }
+}
+
+@keyframes zmd-scan-once {
+  0% {
+    top: 0;
+    opacity: .8;
+  }
+  100% {
+    top: 100%;
+    opacity: 0;
+  }
+}
+
+@keyframes zmd-sweep-across {
+  0% {
+    transform: translate3d(-120%, 0, 0);
+  }
+  100% {
+    transform: translate3d(120%, 0, 0);
+  }
+}
+
+@keyframes zmd-wave-drift {
+  from {
+    background-position: 0 50%;
+  }
+  to {
+    background-position: -240px 50%;
+  }
+}
+
+@keyframes zmd-corner-extend {
+  from {
+    transform: scale(.4);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+/* ── 4. 页面 / 视图转场 ──────────────────────────────────────────────── */
+
+/* 进入：轻微上浮 + 消隐，强减速 */
+@keyframes zmd-view-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+    filter: saturate(.86);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+
+/* 退出：加速下坠并轻微收缩（只用于短暂过渡层） */
+@keyframes zmd-view-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(.995);
+  }
+}
+
+/* 分层展开：页头 → 工具栏 → 内容，间隔由 --i 控制 */
+@keyframes zmd-layer-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 机械展开：面板从顶部「咬合」下来，先快后顿 */
+@keyframes zmd-mech-open {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) scaleY(.96);
+    transform-origin: top center;
+  }
+  62% {
+    opacity: 1;
+    transform: translate3d(0, 1px, 0) scaleY(1.004);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 抽屉推入 */
+@keyframes zmd-drawer-in {
+  from {
+    opacity: 0;
+    transform: translate3d(24px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes zmd-drawer-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(18px, 0, 0);
+  }
+}
+
+/* 遮罩 */
+@keyframes zmd-veil-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ── 5. 加载 / 进度 ──────────────────────────────────────────────────── */
+
+@keyframes zmd-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes zmd-ring-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes zmd-hex-pulse {
+  0%,
+  100% {
+    opacity: .18;
+    transform: scale(.86);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes zmd-progress-indeterminate {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(240%, 0, 0);
+  }
+}
+
+@keyframes zmd-bar-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+/* SVG <rect> 的柱状图只能用 scaleY（从底部长起），配合 transform-box: fill-box */
+@keyframes zmd-bar-fill-y {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes zmd-skeleton-sweep {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -120% 0;
+  }
+}
+
+/* 骨架块的「扫描」版本：比普通 shimmer 更有工业感 */
+@keyframes zmd-skeleton-scan {
+  0% {
+    background-position: -60% 0, 0 -100%;
+  }
+  100% {
+    background-position: 160% 0, 0 200%;
+  }
+}
+
+/* ── 6. 数据级 ────────────────────────────────────────────────────────── */
+
+/* 数字变化时向上翻一位（由 JS 加类触发） */
+@keyframes zmd-num-flip {
+  from {
+    opacity: .2;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes zmd-flash-ok {
+  0% {
+    background-color: var(--ok-soft);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes zmd-flash-warn {
+  0% {
+    background-color: var(--warn-soft);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+/* 搜索结果更新：整块轻微「换页」 */
+@keyframes zmd-list-swap {
+  from {
+    opacity: .35;
+    transform: translate3d(0, 6px, 0);
+    filter: blur(1.5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+
+/* 图片加载完成：从模糊到清晰 */
+@keyframes zmd-image-resolve {
+  from {
+    opacity: 0;
+    filter: blur(10px) saturate(.8);
+    transform: scale(1.02);
+  }
+  to {
+    opacity: 1;
+    filter: none;
+    transform: none;
+  }
+}
+
+/* 错误/警示：短促的横向抖动（一次性，可中断） */
+@keyframes zmd-shake {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  18% {
+    transform: translate3d(-3px, 0, 0);
+  }
+  36% {
+    transform: translate3d(3px, 0, 0);
+  }
+  54% {
+    transform: translate3d(-2px, 0, 0);
+  }
+  72% {
+    transform: translate3d(2px, 0, 0);
+  }
+  88% {
+    transform: translate3d(-1px, 0, 0);
+  }
+}
+
+/* ── 7. 微交互 ────────────────────────────────────────────────────────── */
+
+/* 按压：整体轻压，不做位移（工业设备没有弹簧） */
+@keyframes zmd-press {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(.982);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* 焦点环：从 0 展开到满 */
+@keyframes zmd-focus-ring {
+  from {
+    outline-offset: 0;
+    outline-color: transparent;
+  }
+  to {
+    outline-offset: 2px;
+    outline-color: var(--focus);
+  }
+}
+
+/* 终端光标 */
+@keyframes zmd-caret {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+/* 命令面板出现：从中心刻度线展开 */
+@keyframes zmd-palette-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(.985);
+    clip-path: inset(0 0 100% 0);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+/* 查看器图片：横向滑移（上一张 / 下一张方向由 --dir 决定） */
+@keyframes zmd-slide-from-right {
+  from {
+    opacity: 0;
+    transform: translate3d(28px, 0, 0) scale(.995);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes zmd-slide-from-left {
+  from {
+    opacity: 0;
+    transform: translate3d(-28px, 0, 0) scale(.995);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ── 8. 工具类：把上面的事件名变成可复用类 ───────────────────────────── */
+
+.anim-view-in {
+  animation: zmd-view-in var(--dur-3) var(--ease-out) both;
+}
+
+.anim-layer-in {
+  animation: zmd-layer-in var(--dur-3) var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 38ms);
+}
+
+.anim-mech-open {
+  animation: zmd-mech-open var(--dur-4) var(--ease-mech) both;
+}
+
+.anim-drawer-in {
+  animation: zmd-drawer-in var(--dur-3) var(--ease-out) both;
+}
+
+.anim-num-flip {
+  animation: zmd-num-flip var(--dur-2) var(--ease-out) both;
+}
+
+.anim-list-swap {
+  animation: zmd-list-swap var(--dur-2) var(--ease-out) both;
+}
+
+.anim-image-resolve {
+  animation: zmd-image-resolve var(--dur-3) var(--ease-out) both;
+}
+
+.anim-shake {
+  animation: zmd-shake var(--dur-3) var(--ease-out) both;
+}
+
+.anim-palette-in {
+  animation: zmd-palette-in var(--dur-2) var(--ease-mech) both;
+}
+
+.anim-slide-right {
+  animation: zmd-slide-from-right var(--dur-2) var(--ease-out) both;
+}
+
+.anim-slide-left {
+  animation: zmd-slide-from-left var(--dur-2) var(--ease-out) both;
+}
+
+.anim-scan-once {
+  animation: zmd-scan-once var(--dur-4) var(--ease-out) 1 both;
+}
+
+.anim-spin {
+  animation: zmd-spin 1s linear infinite;
+}
+
+/* 错峰列表：子项按 --i 依次入场（最多 12 个，超出共用最后一档） */
+.stagger > * {
+  animation: zmd-layer-in var(--dur-3) var(--ease-out) both;
+  animation-delay: calc(min(var(--i, 0), 11) * 26ms);
+}
+
+/* ── 9. View Transitions API（Chromium 120+，渐进增强） ───────────────── */
+
+@supports (view-transition-name: none) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: var(--dur-2);
+    animation-timing-function: var(--ease-out);
+  }
+
+  ::view-transition-old(root) {
+    animation-name: zmd-view-out;
+  }
+
+  ::view-transition-new(root) {
+    animation-name: zmd-view-in;
+  }
+}
+
+/* ── 10. 降级：一次性全关 ─────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: .01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+
+  .anim-view-in,
+  .anim-layer-in,
+  .anim-mech-open,
+  .anim-drawer-in,
+  .anim-num-flip,
+  .anim-list-swap,
+  .anim-image-resolve,
+  .anim-shake,
+  .anim-palette-in,
+  .anim-slide-right,
+  .anim-slide-left,
+  .anim-scan-once,
+  .stagger > * {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    clip-path: none !important;
+    filter: none !important;
+  }
+}

@@ -1,0 +1,636 @@
+/* ============================================================================
+ * shell.css — console 外壳专属样式
+ *
+ * zmd/layout.css 已定下 .console/.rail/.stage/.view 的骨架与断点；
+ * 本文件只补 console 独有部分：
+ *   · 三视图切换的舞台细节
+ *   · 配置页（壳内原生渲染，不走 iframe）的完整组件
+ *   · 相册嵌进 console 后的剩余差异（其余在 album/styles/zmd-album.css）
+ * ========================================================================== */
+
+/* ── 1. 舞台 ──────────────────────────────────────────────────────────── */
+
+.stage {
+  isolation: isolate;
+}
+
+.stage > .view {
+  /* 视图自身铺满舞台；内部再分滚动态 */
+  z-index: 1;
+}
+
+/* 舞台右下角常驻的坐标读数：纯装饰，帮助建立「终端」感 */
+.stage::after {
+  content: "ZMD // SYSTEM 04";
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  z-index: 0;
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--track-4);
+  opacity: .35;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* ── 2. 相册嵌在 console 里的剩余差异 ───────────────────────────────── */
+
+#view-album .app {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+}
+
+/* console 没有相册自己的顶栏品牌区（左栏已有），收掉避免重复 */
+#view-album .topbar-brand {
+  display: none;
+}
+
+/* 相册的 boot 屏只在独立页需要；console 里由 shell 自己接管首屏 */
+#view-album .boot {
+  display: none !important;
+}
+
+/* ── 3. 配置页 ────────────────────────────────────────────────────────── */
+
+#view-config {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.cfg-topbar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  flex-wrap: wrap;
+  padding: 0 var(--sp-5);
+  min-height: var(--topbar);
+}
+
+.cfg-heading {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.cfg-eyebrow {
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  letter-spacing: var(--track-4);
+  text-transform: uppercase;
+}
+
+.cfg-heading h1 {
+  color: var(--t1);
+  font-family: var(--font-display);
+  font-size: var(--fs-md);
+  font-weight: 700;
+  letter-spacing: var(--track-3);
+  text-transform: uppercase;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.cfg-meta {
+  color: var(--t4);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  letter-spacing: var(--track-1);
+}
+
+.cfg-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-bottom: 2px;
+}
+
+.cfg-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 var(--sp-2);
+  background: var(--input);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  color: var(--t4);
+  transition:
+    border-color var(--dur) var(--ease-out),
+    box-shadow var(--dur) var(--ease-out);
+}
+
+.cfg-search:focus-within {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px var(--accent-haze);
+}
+
+.cfg-search svg {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+}
+
+.cfg-search input {
+  width: 200px;
+  background: transparent;
+  border: 0;
+  color: var(--t1);
+  font-size: var(--fs-sm);
+  outline: none;
+}
+
+.cfg-search input::placeholder {
+  color: var(--t5);
+}
+
+/* 未保存计数：黄色小铭牌 */
+.cfg-dirty {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-radius: var(--r-sm);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  font-weight: 600;
+  letter-spacing: var(--track-1);
+  white-space: nowrap;
+}
+
+.cfg-dirty[hidden] {
+  display: none;
+}
+
+/* ── 4. 配置主体 ─────────────────────────────────────────────────────── */
+
+.cfg-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-5) var(--page-pad) var(--sp-10);
+  scrollbar-gutter: stable;
+}
+
+.cfg-group {
+  position: relative;
+  margin-bottom: var(--sp-3);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  overflow: hidden;
+  animation: zmd-layer-in var(--dur-3) var(--ease-out) both;
+}
+
+.cfg-group[hidden] {
+  display: none;
+}
+
+.cfg-group-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 38px;
+  padding: 0 var(--sp-3);
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--line-dim);
+  color: var(--t1);
+  font-size: var(--fs-base);
+  font-weight: 500;
+  letter-spacing: var(--track-1);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  transition: background var(--dur) var(--ease-out);
+}
+
+.cfg-group-head::-webkit-details-marker {
+  display: none;
+}
+
+.cfg-group-head:hover {
+  background: var(--surface-2);
+}
+
+/* 折叠箭头：机械三角 */
+.cfg-group-head::before {
+  content: "";
+  width: 0;
+  height: 0;
+  flex: 0 0 0;
+  border-left: 4px solid var(--t4);
+  border-top: 3.5px solid transparent;
+  border-bottom: 3.5px solid transparent;
+  transition: transform var(--dur-2) var(--ease-mech);
+}
+
+.cfg-group[open] > .cfg-group-head::before {
+  transform: rotate(90deg);
+}
+
+.cfg-group-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cfg-group-count {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 16px;
+  padding: 0 5px;
+  background: var(--surface-3);
+  border-radius: var(--r-sm);
+  color: var(--t4);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 展开组：顶部一道黄线，指示「当前工作区」 */
+.cfg-group[open] {
+  border-color: var(--line-hi);
+}
+
+.cfg-group[open] > .cfg-group-head {
+  box-shadow: inset 0 2px 0 var(--accent-solid);
+}
+
+.cfg-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.cfg-row {
+  display: grid;
+  grid-template-columns: minmax(200px, 320px) minmax(0, 1fr);
+  gap: 3px var(--sp-5);
+  padding: 10px var(--sp-4);
+  border-top: 1px solid var(--line-dim);
+  transition: background var(--dur) var(--ease-out);
+}
+
+.cfg-row:first-child {
+  border-top: 0;
+}
+
+.cfg-row:hover {
+  background: var(--hover-bg);
+}
+
+.cfg-row[hidden] {
+  display: none;
+}
+
+.cfg-row-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+  padding-top: 6px;
+}
+
+.cfg-label {
+  color: var(--t1);
+  font-size: var(--fs-base);
+  line-height: 1.4;
+  min-width: 0;
+}
+
+.cfg-key {
+  padding: 0 4px;
+  background: var(--surface-2);
+  border-radius: var(--r-sm);
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0;
+}
+
+/* 未保存标记：黄色小方块 */
+.cfg-mark {
+  width: 5px;
+  height: 5px;
+  flex: 0 0 5px;
+  border-radius: 0;
+  background: var(--accent);
+  opacity: 0;
+  transform: rotate(45deg);
+  transition: opacity var(--dur) var(--ease-out);
+}
+
+.cfg-mark.is-on {
+  opacity: 1;
+}
+
+.cfg-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-top: 2px;
+}
+
+.cfg-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding-top: 0;
+  color: var(--t4);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  letter-spacing: 0;
+  max-width: 96ch;
+  /* 说明里常出现 plugin_data/… 这类长路径：默认只在空格/汉字处断行，
+     窄屏下整段会越出面板 5~7px。允许在任意处断行。 */
+  overflow-wrap: anywhere;
+}
+
+.cfg-row.is-readonly .cfg-control {
+  color: var(--t4);
+  font-size: var(--fs-sm);
+}
+
+.cfg-input,
+.cfg-select,
+.cfg-area {
+  width: 100%;
+  max-width: 560px;
+  padding: 6px var(--sp-2);
+  background: var(--input);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  color: var(--t1);
+  font-size: var(--fs-base);
+  outline: none;
+  transition:
+    border-color var(--dur) var(--ease-out),
+    box-shadow var(--dur) var(--ease-out);
+}
+
+.cfg-input:focus,
+.cfg-select:focus,
+.cfg-area:focus {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px var(--accent-haze);
+}
+
+.cfg-input.is-number {
+  max-width: 150px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.cfg-area {
+  min-height: 58px;
+  line-height: 1.6;
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+}
+
+.cfg-select {
+  max-width: 340px;
+  cursor: pointer;
+  appearance: none;
+  padding-right: 26px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--t4) 50%),
+    linear-gradient(135deg, var(--t4) 50%, transparent 50%);
+  background-position: calc(100% - 13px) calc(50% + 1px), calc(100% - 8px) calc(50% + 1px);
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+
+.cfg-select option {
+  background: var(--popover);
+  color: var(--t1);
+}
+
+/* 开关（配置页版本）：与 zmd/components.css 的 .switch 同构，只是更小 */
+.cfg-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 36px;
+  height: 20px;
+  flex: 0 0 36px;
+  cursor: pointer;
+}
+
+.cfg-switch input {
+  position: absolute;
+  width: 0;
+  height: 0;
+  opacity: 0;
+}
+
+.cfg-switch .track {
+  position: relative;
+  display: block;
+  width: 36px;
+  height: 20px;
+  background: var(--track);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  transition:
+    background var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out);
+}
+
+.cfg-switch .track::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 12px;
+  background: var(--t4);
+  border-radius: 1px;
+  transition:
+    transform var(--dur-2) var(--ease-mech),
+    background var(--dur) var(--ease-out);
+}
+
+.cfg-switch input:checked + .track {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+
+.cfg-switch input:checked + .track::after {
+  background: var(--accent);
+  transform: translateX(16px);
+}
+
+.cfg-switch input:focus-visible + .track {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* 只读块：等宽、可滚、带斜纹底 */
+.cfg-code {
+  width: 100%;
+  max-width: 620px;
+  max-height: 190px;
+  margin: 0;
+  padding: var(--sp-2);
+  overflow: auto;
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(255, 255, 255, .012) 0 6px,
+      transparent 6px 12px
+    ),
+    var(--void);
+  border: 1px solid var(--line-dim);
+  border-radius: var(--r-sm);
+  color: var(--t3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.cfg-empty,
+.cfg-fail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--sp-8) var(--sp-6);
+  color: var(--t4);
+  text-align: center;
+  font-size: var(--fs-base);
+}
+
+.cfg-fail strong {
+  color: var(--err);
+  font-weight: 500;
+}
+
+.cfg-skeleton {
+  height: 78px;
+  margin-bottom: var(--sp-2);
+  background: var(--skeleton-bg);
+  border-radius: var(--r);
+  position: relative;
+  overflow: hidden;
+}
+
+.cfg-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, var(--skeleton-sweep), transparent);
+  background-size: 220% 100%;
+  animation: zmd-skeleton-sweep 1.3s linear infinite;
+}
+
+/* ── 5. 视图切换的空间连续性 ─────────────────────────────────────────── */
+
+/* 切换时给舞台一层极短的「通电」扫光，强调「换了工作模块」 */
+.stage.is-switching::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--accent-haze) 30%,
+    var(--accent-haze) 70%,
+    transparent
+  );
+  animation: zmd-scan-once var(--dur-3) var(--ease-out) 1 both;
+}
+
+/* ── 6. 响应式 ───────────────────────────────────────────────────────── */
+
+@media (max-width: 1100px) {
+  .cfg-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .cfg-row-head {
+    padding-top: 0;
+  }
+
+  .cfg-hint {
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 767px) {
+  .cfg-topbar {
+    padding: var(--sp-2) var(--sp-3);
+    min-height: 0;
+  }
+
+  .cfg-heading {
+    min-width: 0;
+    flex-basis: 100%;
+  }
+
+  .cfg-search input {
+    width: 140px;
+  }
+
+  .cfg-body {
+    padding: var(--sp-3) var(--sp-3) var(--sp-8);
+  }
+
+  .cfg-input,
+  .cfg-select,
+  .cfg-area,
+  .cfg-code {
+    max-width: 100%;
+  }
+}
+
+/* ── 7. 亮色主题细节 ─────────────────────────────────────────────────── */
+
+html[data-theme="light"] .cfg-code {
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(20, 20, 15, .018) 0 6px,
+      transparent 6px 12px
+    ),
+    var(--surface-1);
+}
+
+/* ── 8. 减弱动效 ─────────────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .cfg-group,
+  .cfg-skeleton::after,
+  .stage.is-switching::before {
+    animation: none !important;
+  }
+
+  .cfg-group-head::before,
+  .cfg-mark,
+  .cfg-switch .track,
+  .cfg-switch .track::after {
+    transition: none !important;
+  }
+}

@@ -1,0 +1,1033 @@
+/* ============================================================================
+ * album/styles/zmd-pages.css — 相册业务层（数据源 · 表格 · 查看器）
+ *
+ * 查看器与弹层挂在 <body> 下，不进 .app 作用域，故本文件顶部用全局选择器；
+ * 数据源页与表格在 .app 内，用 .app 前缀。
+ * ========================================================================== */
+
+/* ── 1. 数据源页：概览条 ────────────────────────────────────────────── */
+
+.app .overview-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 1px;
+  margin-bottom: var(--sp-6);
+  background: var(--line-dim);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  overflow: hidden;
+}
+
+.app .overview-cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--sp-3);
+  background: var(--card);
+  min-width: 0;
+}
+
+/* 顶部 2px 状态线：强调格用黄、成功格用绿 */
+.app .overview-cell::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--line);
+  opacity: .8;
+}
+
+.app .overview-cell.is-accent::before {
+  background: var(--accent);
+}
+
+.app .overview-cell.is-ok::before {
+  background: var(--ok);
+}
+
+.app .overview-cell .k {
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  letter-spacing: var(--track-3);
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app .overview-cell .v {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--t1);
+  font-family: var(--font-latin);
+  font-size: var(--fs-2xl);
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.app .overview-cell.is-accent .v {
+  color: var(--accent-ink);
+}
+
+.app .overview-cell .v small {
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  font-weight: 400;
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+}
+
+.app .overview-cell .sub {
+  color: var(--t4);
+  font-size: var(--fs-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── 2. 区块标题（数据源页用） ──────────────────────────────────────── */
+
+.app .section-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-3);
+  min-width: 0;
+}
+
+.app .section-head .idx {
+  color: var(--accent-ink);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: var(--track-1);
+}
+
+.app .section-head h2 {
+  color: var(--t1);
+  font-family: var(--font-ui);
+  font-size: var(--fs-md);
+  font-weight: 500;
+  letter-spacing: var(--track-2);
+  white-space: nowrap;
+}
+
+.app .section-head .en {
+  color: var(--t5);
+  font-family: var(--font-latin);
+  font-size: var(--fs-sm);
+  letter-spacing: var(--track-3);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.app .section-head .fill {
+  flex: 1 1 auto;
+  height: 1px;
+  min-width: 16px;
+  background: linear-gradient(90deg, var(--line), transparent);
+  align-self: center;
+}
+
+/* ── 3. 数据源卡片 ──────────────────────────────────────────────────── */
+
+.app .source-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.app .source-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  gap: var(--sp-3);
+  align-items: start;
+  padding: var(--sp-3);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  transition: border-color var(--dur) var(--ease-out);
+}
+
+.app .source-card:hover {
+  border-color: var(--line-hi);
+}
+
+.app .source-card .glyph {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  color: var(--t3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  font-weight: 700;
+  letter-spacing: var(--track-1);
+}
+
+.app .source-card .body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.app .source-card .name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  color: var(--t1);
+  font-size: var(--fs-md);
+  font-weight: 500;
+  letter-spacing: var(--track-1);
+  min-width: 0;
+}
+
+.app .source-card .path {
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  letter-spacing: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+.app .source-card .facts {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  letter-spacing: var(--track-1);
+}
+
+.app .source-card .facts b {
+  color: var(--t2);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.app .source-card .scan-result {
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line-dim);
+}
+
+.app .source-card .side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
+.app .source-card .side .actions {
+  display: flex;
+  gap: 6px;
+}
+
+/* ── 4. 表格 ────────────────────────────────────────────────────────── */
+
+.app .table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-base);
+  table-layout: auto;
+}
+
+.app .table thead th {
+  height: 32px;
+  padding: 0 var(--sp-2);
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--line);
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  font-weight: 400;
+  letter-spacing: var(--track-2);
+  text-transform: uppercase;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.app .table tbody td {
+  height: 36px;
+  padding: 0 var(--sp-2);
+  border-bottom: 1px solid var(--line-dim);
+  color: var(--t2);
+  white-space: nowrap;
+}
+
+.app .table tbody tr:hover td {
+  background: var(--hover-bg);
+}
+
+.app .table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.app .table .cell-num,
+.app .table td.cell-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.app .table .cell-dim,
+.app .table td.cell-dim {
+  color: var(--t4);
+  font-family: var(--font-mono);
+}
+
+/* ── 5. 查看器：图像分析检查终端 ───────────────────────────────────── */
+
+.viewer {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 0;
+  background: var(--stage-bg);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity var(--dur-2) var(--ease-out),
+    visibility 0s linear var(--dur-2);
+}
+
+.viewer.is-open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    opacity var(--dur-2) var(--ease-out),
+    visibility 0s;
+}
+
+/* 右侧信息面板展开时让出宽度：窄屏固定 320，宽屏跟着视口走（约 23%） */
+.viewer[data-side="open"] {
+  grid-template-columns: minmax(0, 1fr) clamp(320px, 23vw, 420px);
+}
+
+.viewer-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 45%, rgba(255, 255, 255, .022), transparent 62%),
+    var(--stage-bg);
+}
+
+/* 画布底纹：极淡的测绘网格，暗示「分析仪」 */
+.viewer-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(90deg, rgba(255, 255, 255, .018) 1px, transparent 1px),
+    linear-gradient(0deg, rgba(255, 255, 255, .018) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(circle at 50% 50%, #000 0%, transparent 78%);
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 0%, transparent 78%);
+}
+
+/* 顶部：资产编号 + 显示方式 + 关闭 */
+.viewer-top {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 46px;
+  padding: 0 var(--sp-4);
+  border-bottom: 1px solid var(--stage-line-dim);
+  background: linear-gradient(180deg, rgba(10, 10, 10, .92), rgba(10, 10, 10, .5));
+  backdrop-filter: blur(6px);
+}
+
+.viewer-top .code {
+  color: var(--t4);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  letter-spacing: var(--track-3);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.viewer-top .code b {
+  color: var(--t1);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.viewer-top .fill {
+  flex: 1 1 auto;
+}
+
+/* 查看器里的亮色控件要压回深色：它挂在 body 上，不继承 .app 的媒体变量 */
+.viewer .select.is-sm {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  background: rgba(255, 255, 255, .04);
+  border: 1px solid var(--stage-line);
+  border-radius: var(--r-sm);
+  color: var(--media-fg-dim);
+}
+
+.viewer .select.is-sm .lbl {
+  color: var(--media-fg-dim);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--track-2);
+}
+
+.viewer .select.is-sm select {
+  height: 100%;
+  padding: 0 14px 0 0;
+  background: transparent;
+  border: 0;
+  color: var(--media-fg);
+  font-size: var(--fs-xs);
+  outline: none;
+  cursor: pointer;
+  appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--media-fg-dim) 50%),
+    linear-gradient(135deg, var(--media-fg-dim) 50%, transparent 50%);
+  background-position: calc(100% - 6px) calc(50% + 1px), calc(100% - 2px) calc(50% + 1px);
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+}
+
+.viewer .select.is-sm select option {
+  background: #161616;
+  color: #fff;
+}
+
+.viewer-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  background: var(--accent);
+  border: 0;
+  border-radius: var(--r-sm);
+  color: var(--accent-fg);
+  cursor: pointer;
+}
+
+.viewer-close svg {
+  width: 13px;
+  height: 13px;
+  transition: transform var(--dur-2) var(--ease-mech);
+}
+
+.viewer-close:hover svg {
+  transform: rotate(90deg);
+}
+
+/* ── 6. 图区与坐标分析框 ───────────────────────────────────────────── */
+
+.viewer-figure {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: var(--sp-4);
+}
+
+.viewer-figure img {
+  /* 视口内可用高度 = 100vh - 顶栏 46 - 底栏 40 - 上下内距 32；百分比高度在
+     grid 居中布局里解析不可靠，这里直接按视口算。 */
+  max-width: 100%;
+  max-height: calc(100vh - 118px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  /* 加载完成：从模糊到清晰 */
+  opacity: 0;
+  filter: blur(10px);
+  transform: scale(.995);
+  transition:
+    opacity var(--dur-3) var(--ease-out),
+    filter var(--dur-4) var(--ease-out),
+    transform var(--dur-4) var(--ease-out);
+  box-shadow: 0 0 0 1px var(--stage-line);
+}
+
+.viewer-figure.is-loaded img {
+  opacity: 1;
+  filter: none;
+  transform: none;
+}
+
+/* 影像状态：加载中 / 不可用。状态由 viewer.js 写到 data-load，不虚构进度。 */
+.viewer-figure[data-load="loading"]::after {
+  content: "LOADING IMAGE DATA";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  letter-spacing: var(--track-4);
+  animation: zmd-caret 1.4s steps(2, end) infinite;
+}
+
+.viewer-figure[data-load="failed"]::before {
+  content: "";
+  position: absolute;
+  inset: 12% 10%;
+  pointer-events: none;
+  border: 1px dashed var(--stage-line);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 77, 77, .05) 0 6px,
+    transparent 6px 12px
+  );
+}
+
+.viewer-figure[data-load="failed"]::after {
+  content: "NO IMAGE DATA / 影像未生成";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 4px 8px;
+  background: var(--stage-bg);
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  letter-spacing: var(--track-3);
+  white-space: nowrap;
+}
+
+.viewer-figure[data-load="failed"] .zmd-analyzer {
+  opacity: 0;
+}
+
+/* 共享元素转场：motion.js 的 sharedSwap 在卡片与查看器图区之间交接这个 name，
+   同一时刻只能有一个元素拥有它（motion.js 先摘 from 再戴 to）。 */
+.media-card.is-shared,
+.viewer-figure.is-shared {
+  view-transition-name: zmd-shared-asset;
+}
+
+/* 上一张 / 下一张的方向感：viewer.js 每次切换会重加 .is-swapping 并写 data-dir，
+   动画随类重加而重触发。 */
+.viewer-figure.is-swapping[data-dir="next"] {
+  animation: zmd-slide-from-right var(--dur-2) var(--ease-out);
+}
+
+.viewer-figure.is-swapping[data-dir="prev"] {
+  animation: zmd-slide-from-left var(--dur-2) var(--ease-out);
+}
+
+/* 分析框：贴着图片的对齐层，四角 + 边线 + 刻度 + 坐标读数 */
+.zmd-analyzer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dur-3) var(--ease-out);
+}
+
+.viewer-figure.is-loaded .zmd-analyzer {
+  opacity: 1;
+}
+
+.zmd-analyzer .corner {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  border-style: solid;
+  border-color: var(--accent-line);
+  pointer-events: none;
+}
+
+.zmd-analyzer .corner.tl {
+  top: 0;
+  left: 0;
+  border-width: 1px 0 0 1px;
+}
+
+.zmd-analyzer .corner.tr {
+  top: 0;
+  right: 0;
+  border-width: 1px 1px 0 0;
+}
+
+.zmd-analyzer .corner.br {
+  bottom: 0;
+  right: 0;
+  border-width: 0 1px 1px 0;
+}
+
+.zmd-analyzer .corner.bl {
+  bottom: 0;
+  left: 0;
+  border-width: 0 0 1px 1px;
+}
+
+.zmd-analyzer .edge {
+  position: absolute;
+  background: var(--stage-line);
+}
+
+.zmd-analyzer .edge.top,
+.zmd-analyzer .edge.bottom {
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+
+.zmd-analyzer .edge.top {
+  top: 0;
+}
+
+.zmd-analyzer .edge.bottom {
+  bottom: 0;
+}
+
+.zmd-analyzer .edge.left,
+.zmd-analyzer .edge.right {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+
+.zmd-analyzer .edge.left {
+  left: 0;
+}
+
+.zmd-analyzer .edge.right {
+  right: 0;
+}
+
+/* 刻度尺：贴边的小刻度，落在图片内侧 */
+.zmd-analyzer .ruler-x {
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  height: 6px;
+  background-image: repeating-linear-gradient(
+    90deg,
+    var(--line-hi) 0 1px,
+    transparent 1px 14px
+  );
+  opacity: .5;
+}
+
+.zmd-analyzer .ruler-x.top {
+  top: 4px;
+}
+
+.zmd-analyzer .ruler-x.bottom {
+  bottom: 4px;
+}
+
+.zmd-analyzer .ruler-y {
+  position: absolute;
+  top: 18px;
+  bottom: 18px;
+  width: 6px;
+  background-image: repeating-linear-gradient(
+    0deg,
+    var(--line-hi) 0 1px,
+    transparent 1px 14px
+  );
+  opacity: .5;
+}
+
+.zmd-analyzer .ruler-y.left {
+  left: 4px;
+}
+
+.zmd-analyzer .ruler-y.right {
+  right: 4px;
+}
+
+.zmd-analyzer .coord {
+  position: absolute;
+  padding: 1px 4px;
+  background: var(--stage-bg);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--track-2);
+  color: var(--t5);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.zmd-analyzer .coord.tl {
+  top: 4px;
+  left: 22px;
+}
+
+.zmd-analyzer .coord.br {
+  right: 22px;
+  bottom: 4px;
+}
+
+/* 扫描线：查看器打开时缓慢横扫一次 */
+.zmd-analyzer .scan {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent-line), transparent);
+  opacity: 0;
+}
+
+.viewer.is-open .zmd-analyzer .scan {
+  animation: zmd-scan-once var(--dur-5) var(--ease-out) .12s 1 both;
+}
+
+/* ── 7. 左右导航 ────────────────────────────────────────────────────── */
+
+.viewer-nav {
+  position: absolute;
+  top: 50%;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 68px;
+  transform: translateY(-50%);
+  background: rgba(10, 10, 10, .5);
+  border: 1px solid var(--stage-line);
+  color: var(--media-fg);
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+  transition:
+    background var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out),
+    color var(--dur) var(--ease-out);
+}
+
+.viewer-nav svg {
+  width: 18px;
+  height: 18px;
+}
+
+.viewer-nav:hover {
+  background: rgba(24, 24, 20, .8);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.viewer-nav.is-prev {
+  left: 0;
+  border-left: 0;
+  border-radius: 0 var(--r) var(--r) 0;
+}
+
+.viewer-nav.is-next {
+  right: 0;
+  border-right: 0;
+  border-radius: var(--r) 0 0 var(--r);
+}
+
+/* ── 8. 底部信息条 ──────────────────────────────────────────────────── */
+
+.viewer-foot {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 40px;
+  padding: 0 var(--sp-4);
+  border-top: 1px solid var(--stage-line-dim);
+  background: linear-gradient(0deg, rgba(10, 10, 10, .92), rgba(10, 10, 10, .4));
+  color: var(--media-fg-dim);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  letter-spacing: 0;
+  backdrop-filter: blur(6px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.viewer-foot::-webkit-scrollbar {
+  display: none;
+}
+
+.viewer-foot .fill {
+  flex: 1 1 auto;
+}
+
+/* ── 9. 右侧检查器 ──────────────────────────────────────────────────── */
+
+.viewer-side {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--stage-panel);
+  border-left: 1px solid var(--stage-line);
+  overflow: hidden;
+}
+
+.viewer[data-side="closed"] .viewer-side {
+  display: none;
+}
+
+.viewer-side-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 40px;
+  flex: 0 0 40px;
+  padding: 0 var(--sp-2) 0 var(--sp-4);
+  border-bottom: 1px solid var(--stage-line-dim);
+  background: rgba(255, 255, 255, .015);
+}
+
+.viewer-side-head .u-label {
+  color: var(--t4);
+  font-size: var(--fs-xs);
+}
+
+.viewer-side-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-3) var(--sp-4);
+  color: var(--media-fg);
+}
+
+.viewer-side-foot {
+  flex: 0 0 auto;
+  padding: var(--sp-2) var(--sp-4) var(--sp-3);
+  border-top: 1px solid var(--stage-line-dim);
+}
+
+/* ── 10. 查看器内的信息块（复用检查器语汇，但用媒体色） ────────────── */
+
+.viewer-side .insp-block,
+.viewer-side .viewer-block {
+  padding: var(--sp-3) 0;
+  border-bottom: 1px solid var(--stage-line-dim);
+}
+
+.viewer-side .insp-block:last-child,
+.viewer-side .viewer-block:last-child {
+  border-bottom: 0;
+}
+
+.viewer-side .insp-block-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.viewer-side .insp-block-head .no {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 16px;
+  padding: 0 4px;
+  background: rgba(255, 255, 255, .05);
+  border-radius: var(--r-sm);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.viewer-side .insp-block-head .u-label {
+  color: var(--t4);
+  font-size: var(--fs-xxs);
+  letter-spacing: var(--track-3);
+}
+
+.viewer-side .kv-row {
+  border-bottom-color: var(--stage-line-dim);
+}
+
+.viewer-side .kv-row .k {
+  color: var(--media-fg-dim);
+}
+
+.viewer-side .kv-row .v {
+  color: var(--media-fg);
+}
+
+.viewer-side .text-box {
+  background: #0E0E0E;
+  border-color: var(--stage-line);
+  color: var(--media-fg);
+}
+
+.viewer-side .spec-grid {
+  background: var(--stage-line-dim);
+  border-color: var(--stage-line-dim);
+}
+
+.viewer-side .spec-cell {
+  background: var(--stage-panel);
+}
+
+.viewer-side .spec-cell b {
+  color: var(--t5);
+}
+
+.viewer-side .spec-cell span {
+  color: var(--media-fg);
+}
+
+/* ── 11. 响应式 ─────────────────────────────────────────────────────── */
+
+@media (max-width: 1100px) {
+  .app .overview-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .app .overview-cell:nth-child(4),
+  .app .overview-cell:nth-child(5) {
+    grid-column: span 1;
+  }
+}
+
+@media (max-width: 767px) {
+  .app .overview-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .app .source-card {
+    grid-template-columns: 36px minmax(0, 1fr);
+  }
+
+  .app .source-card .glyph {
+    width: 36px;
+    height: 36px;
+  }
+
+  .app .source-card .side {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .viewer,
+  .viewer[data-side="open"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .viewer-side {
+    position: absolute;
+    right: 0;
+    top: 46px;
+    bottom: 40px;
+    width: min(320px, 92vw);
+    z-index: 5;
+    box-shadow: -8px 0 32px rgba(0, 0, 0, .5);
+  }
+
+  .viewer-nav {
+    width: 32px;
+    height: 56px;
+  }
+
+  .viewer-figure {
+    padding: var(--sp-2);
+  }
+
+  .zmd-analyzer .corner,
+  .zmd-analyzer .edge,
+  .zmd-analyzer .ruler-x,
+  .zmd-analyzer .ruler-y,
+  .zmd-analyzer .coord {
+    display: none;
+  }
+}
+
+/* ── 12. 减弱动效 ──────────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .viewer,
+  .viewer-figure img {
+    transition: none !important;
+  }
+
+  .viewer.is-open .zmd-analyzer .scan {
+    animation: none !important;
+  }
+}
+
+/* ── 13. 命令面板关闭态（AUD-36） ────────────────────────────────────
+   关闭态 mask 只有 opacity:0，display 仍是 flex ⇒ 焦点继续留在不可见的输入框里。
+   补 visibility 让它彻底退出焦点/命中序列；visibility 的切换延迟到原有淡出结束，
+   关闭动画（opacity --dur-2 / clip-path --dur-3）因此不被截断，打开时立即生效。 */
+.palette-mask {
+  visibility: hidden;
+  transition: opacity var(--dur-2) var(--ease-out), visibility 0s linear var(--dur-3);
+}
+
+.palette-mask.is-open {
+  visibility: visible;
+  transition: opacity var(--dur-2) var(--ease-out), visibility 0s linear 0s;
+}
+
+
+/* ── 查看器：深色舞台的固定前景语义 ───────────────────────────────────────
+   浅色主题会把 --media-fg / --media-fg-dim 翻成深墨色（tokens.css:418-419），
+   但查看器的背景永远是深色（--stage-* 不随主题翻转）⇒ 深墨压深底，
+   实测 #viewer-side-body 对比度 1.00、#viewer-code b 1.07（AUD-52）。
+   这里在查看器作用域内把前景钉回「深色主题下的浅色值」，与深色主题表现一致。 */
+.viewer,
+.viewer .zmd-analyzer,
+.zmd-analyzer {
+  --media-fg: rgba(255, 255, 255, 0.82);
+  --media-fg-dim: rgba(255, 255, 255, 0.52);
+  /* 文字层级令牌同样要钉回深色主题的值：ASSET 编号用 --t1、前缀用 --t4、
+     量测读数用 --t4/--t5，在浅色主题下都会翻成深墨压在深底上。 */
+  --t1: #FFFFFF;
+  --t2: #D9D9D9;
+  --t4: #888888;
+  --t5: #666666;
+}
+
+/* 量测层（.zmd-analyzer）的正文色走 --t2；浅色主题下某些后代规则会拿到
+   浅色值，这里对浅色主题直接钉一次颜色，确保与深色主题同一档对比度。 */
+html[data-theme="light"] .viewer .zmd-analyzer,
+html[data-theme="light"] .zmd-analyzer {
+  color: #D9D9D9;
+}

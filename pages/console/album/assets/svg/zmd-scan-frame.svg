@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120" fill="none">
+<line x1="0.5" y1="22" x2="0.5" y2="0.5" stroke="#FFFFFF" stroke-width="1"/>
+<line x1="0.5" y1="0.5" x2="22" y2="0.5" stroke="#FFFFFF" stroke-width="1"/>
+<line x1="98" y1="0.5" x2="119.5" y2="0.5" stroke="#FFFFFF" stroke-width="1"/>
+<line x1="119.5" y1="0.5" x2="119.5" y2="22" stroke="#FFFFFF" stroke-width="1"/>
+<line x1="119.5" y1="98" x2="119.5" y2="119.5" stroke="#FFFFFF" stroke-width="1"/>
+<line x1="98" y1="119.5" x2="119.5" y2="119.5" stroke="#FFFFFF" stroke-width="1"/>
+<line x1="22" y1="119.5" x2="0.5" y2="119.5" stroke="#FFFFFF" stroke-width="1"/>
+<line x1="0.5" y1="119.5" x2="0.5" y2="98" stroke="#FFFFFF" stroke-width="1"/>
+<line x1="54.0" y1="0.5" x2="66.0" y2="0.5" stroke="#FFFFFF" stroke-width="1" opacity=".55"/>
+<line x1="54.0" y1="119.5" x2="66.0" y2="119.5" stroke="#FFFFFF" stroke-width="1" opacity=".55"/>
+<line x1="0.5" y1="54.0" x2="0.5" y2="66.0" stroke="#FFFFFF" stroke-width="1" opacity=".55"/>
+<line x1="119.5" y1="54.0" x2="119.5" y2="66.0" stroke="#FFFFFF" stroke-width="1" opacity=".55"/>
+</svg>

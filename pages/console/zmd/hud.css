@@ -1,0 +1,704 @@
+/* ============================================================================
+ * zmd/hud.css — 工业图形语言层（HUD primitives）
+ *
+ * 这一层是「终末地」的图形词汇表：切角、角标、定位十字、刻度、扫描线、
+ * 状态灯、铭牌、编号、波形、频谱、测绘网格。
+ *
+ * 使用原则（重要）：
+ *   · 这些是原语，不是默认皮肤。每个页面只在 2~3 处使用，避免全屏堆装饰。
+ *   · 装饰一律 pointer-events:none，且不遮挡内容区。
+ *   · 颜色只取令牌（--line / --line-hi / --accent-* / --ok|warn|err）。
+ * ========================================================================== */
+
+/* ── 1. 机械切角 ──────────────────────────────────────────────────────── */
+
+/* 四角切角容器。clip-path 会裁掉外阴影与 outline，故只用于纯容器；
+   需要焦点环的控件请用 components.css 的 .ctl-cut（用伪元素画角）。 */
+.cut-all {
+  clip-path: polygon(
+    var(--cut) 0,
+    calc(100% - var(--cut)) 0,
+    100% var(--cut),
+    100% calc(100% - var(--cut)),
+    calc(100% - var(--cut)) 100%,
+    var(--cut) 100%,
+    0 calc(100% - var(--cut)),
+    0 var(--cut)
+  );
+}
+
+.cut-tr-bl {
+  clip-path: polygon(
+    0 0,
+    calc(100% - var(--cut)) 0,
+    100% var(--cut),
+    100% 100%,
+    var(--cut) 100%,
+    0 calc(100% - var(--cut))
+  );
+}
+
+.cut-tl-br {
+  clip-path: polygon(
+    var(--cut) 0,
+    100% 0,
+    100% calc(100% - var(--cut)),
+    calc(100% - var(--cut)) 100%,
+    0 100%,
+    0 var(--cut)
+  );
+}
+
+/* 只用伪元素画「四角 L 形角标」，不裁内容、不影响 outline */
+.frame-corners {
+  position: relative;
+  --corner-color: var(--line-hi);
+  --corner-size: var(--hud-corner);
+  --corner-width: 1px;
+}
+
+.frame-corners::before,
+.frame-corners::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-repeat: no-repeat;
+  background-image:
+    /* 左上：横 + 竖 */
+    linear-gradient(var(--corner-color), var(--corner-color)),
+    linear-gradient(var(--corner-color), var(--corner-color)),
+    /* 右下：横 + 竖 */
+    linear-gradient(var(--corner-color), var(--corner-color)),
+    linear-gradient(var(--corner-color), var(--corner-color));
+  background-size:
+    var(--corner-size) var(--corner-width),
+    var(--corner-width) var(--corner-size),
+    var(--corner-size) var(--corner-width),
+    var(--corner-width) var(--corner-size);
+  background-position:
+    left top,
+    left top,
+    right bottom,
+    right bottom;
+}
+
+.frame-corners::after {
+  background-image:
+    linear-gradient(var(--corner-color), var(--corner-color)),
+    linear-gradient(var(--corner-color), var(--corner-color)),
+    linear-gradient(var(--corner-color), var(--corner-color)),
+    linear-gradient(var(--corner-color), var(--corner-color));
+  background-size:
+    var(--corner-size) var(--corner-width),
+    var(--corner-width) var(--corner-size),
+    var(--corner-size) var(--corner-width),
+    var(--corner-width) var(--corner-size);
+  background-position:
+    right top,
+    right top,
+    left bottom,
+    left bottom;
+}
+
+/* 强调色角标：选中/激活时把角标点亮 */
+.frame-corners.is-lit {
+  --corner-color: var(--accent-solid);
+}
+
+.frame-corners.is-dim {
+  --corner-color: var(--line-dim);
+}
+
+/* 单角角标：用于输入框、搜索条这类小控件 */
+.tick-corner {
+  position: relative;
+}
+
+.tick-corner::before,
+.tick-corner::after {
+  content: "";
+  position: absolute;
+  width: var(--hud-tick);
+  height: var(--hud-tick);
+  pointer-events: none;
+  border-style: solid;
+  border-color: var(--line-hi);
+  transition: border-color var(--dur) var(--ease-out);
+}
+
+.tick-corner::before {
+  top: -1px;
+  left: -1px;
+  border-width: 1px 0 0 1px;
+}
+
+.tick-corner::after {
+  right: -1px;
+  bottom: -1px;
+  border-width: 0 1px 1px 0;
+}
+
+.tick-corner:focus-within::before,
+.tick-corner:focus-within::after {
+  border-color: var(--accent-solid);
+}
+
+/* ── 2. 定位十字与坐标标记 ────────────────────────────────────────────── */
+
+.crosshair {
+  position: relative;
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+  pointer-events: none;
+}
+
+.crosshair::before,
+.crosshair::after {
+  content: "";
+  position: absolute;
+  background: currentColor;
+}
+
+.crosshair::before {
+  top: 6px;
+  left: 0;
+  width: 13px;
+  height: 1px;
+}
+
+.crosshair::after {
+  top: 0;
+  left: 6px;
+  width: 1px;
+  height: 13px;
+}
+
+.crosshair.is-ring {
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+
+/* 大定位标：查看器/空状态用 */
+.reticle {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  pointer-events: none;
+  color: var(--line-hi);
+}
+
+.reticle::before,
+.reticle::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid currentColor;
+  clip-path: polygon(
+    0 0, 30% 0, 30% 1px, 1px 1px, 1px 30%, 0 30%,
+    0 100%, 30% 100%, 30% calc(100% - 1px), 1px calc(100% - 1px), 1px 70%, 0 70%
+  );
+}
+
+.reticle::after {
+  transform: rotate(180deg);
+}
+
+/* 坐标读数：等宽、极小、字距大 */
+.coord {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  letter-spacing: var(--track-4);
+  color: var(--t5);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ── 3. 刻度：工业量测感 ──────────────────────────────────────────────── */
+
+.ruler {
+  position: relative;
+  height: var(--hud-tick-long);
+  overflow: hidden;
+  pointer-events: none;
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      var(--line-hi) 0 1px,
+      transparent 1px 8px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      var(--line) 0 1px,
+      transparent 1px 32px
+    );
+  background-size: 100% 6px, 100% 100%;
+  background-position: 0 100%, 0 100%;
+  background-repeat: repeat-x;
+  opacity: .8;
+}
+
+.ruler.is-vertical {
+  width: var(--hud-tick-long);
+  height: auto;
+  background-image:
+    repeating-linear-gradient(
+      0deg,
+      var(--line-hi) 0 1px,
+      transparent 1px 8px
+    ),
+    repeating-linear-gradient(
+      0deg,
+      var(--line) 0 1px,
+      transparent 1px 32px
+    );
+  background-size: 6px 100%, 100% 100%;
+  background-position: 100% 0, 100% 0;
+  background-repeat: repeat-y;
+}
+
+/* 短刻度条：卡片底部、面板标题下 */
+.ticks {
+  height: 5px;
+  flex: 1 1 auto;
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    90deg,
+    var(--line-dash) 0 1px,
+    transparent 1px 7px
+  );
+  opacity: .9;
+}
+
+/* ── 4. 分隔与结构线 ──────────────────────────────────────────────────── */
+
+.hud-hline {
+  height: 1px;
+  background: var(--line);
+}
+
+.hud-hline.is-fade {
+  background: linear-gradient(90deg, transparent, var(--line) 12%, var(--line) 88%, transparent);
+}
+
+.hud-vline {
+  width: 1px;
+  align-self: stretch;
+  background: var(--line);
+}
+
+/* 分段线：等距断点，像工程图纸的定位线 */
+.hud-seg {
+  height: 1px;
+  background-image: repeating-linear-gradient(
+    90deg,
+    var(--line) 0 18px,
+    transparent 18px 26px
+  );
+}
+
+/* 斜纹胶带：用于「待扫描」「受限访问」提示条 */
+.hud-tape {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--accent-soft) 0 6px,
+    transparent 6px 12px
+  );
+}
+
+/* ── 5. 状态灯 ────────────────────────────────────────────────────────── */
+
+.led {
+  position: relative;
+  display: inline-block;
+  width: var(--hud-dot);
+  height: var(--hud-dot);
+  flex: 0 0 var(--hud-dot);
+  border-radius: 50%;
+  background: var(--t5);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .55);
+}
+
+.led.is-ok {
+  background: var(--ok);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .55), 0 0 8px var(--ok-soft);
+  animation: zmd-led-breathe 3.6s var(--ease-in-out) infinite;
+}
+
+.led.is-warn {
+  background: var(--warn);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .55), 0 0 8px var(--warn-soft);
+  animation: zmd-led-breathe 2.4s var(--ease-in-out) infinite;
+}
+
+.led.is-err {
+  background: var(--err);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .55), 0 0 8px var(--err-soft);
+  animation: zmd-led-alert 1.4s steps(2, end) infinite;
+}
+
+.led.is-idle {
+  background: var(--t5);
+}
+
+.led.is-busy {
+  background: var(--accent);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .55), 0 0 10px var(--accent-glow);
+  animation: zmd-led-blink 1s steps(2, end) infinite;
+}
+
+/* 灯后的小尾巴：让点长成「指示灯」而不只是一个圆 */
+.led.is-tracked::after {
+  content: "";
+  position: absolute;
+  left: calc(100% + 4px);
+  top: 50%;
+  width: 14px;
+  height: 1px;
+  background: linear-gradient(90deg, var(--line-hi), transparent);
+}
+
+/* ── 6. 铭牌与编号 ────────────────────────────────────────────────────── */
+
+.plate {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  height: var(--hud-badge-h);
+  padding: 0 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  color: var(--t3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  letter-spacing: var(--track-2);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.plate.is-accent {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 700;
+}
+
+.plate.is-ghost {
+  background: transparent;
+  border-color: var(--line-dash);
+  color: var(--t4);
+}
+
+/* 模块编号：像设备编号 EXP-04 / NODE-17 */
+.mod-code {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  letter-spacing: var(--track-3);
+  color: var(--t4);
+  white-space: nowrap;
+}
+
+.mod-code::before {
+  content: "";
+  width: 3px;
+  height: 10px;
+  background: var(--accent-solid);
+}
+
+/* ── 7. 扫描与环境动效 ────────────────────────────────────────────────── */
+
+/* 横向扫描线：绝对定位在容器上，1px 高 */
+.scanline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: var(--hud-scan-h);
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--accent-line) 18%,
+    var(--accent-line) 82%,
+    transparent
+  );
+  opacity: 0;
+  animation: zmd-scan-drop 7s var(--ease-in-out) infinite;
+  z-index: 2;
+}
+
+/* 单次扫描：类名挂上去扫一遍就完 */
+.scanline.is-once {
+  opacity: 1;
+  animation: zmd-scan-once var(--dur-4) var(--ease-out) 1 both;
+}
+
+/* 光带：卡片 hover 时斜向掠过 */
+.sweep {
+  position: relative;
+  overflow: hidden;
+}
+
+.sweep::after {
+  content: "";
+  position: absolute;
+  inset: -40%;
+  pointer-events: none;
+  background: linear-gradient(
+    104deg,
+    transparent 42%,
+    rgba(255, 255, 255, .045) 48%,
+    var(--accent-haze) 50%,
+    transparent 58%
+  );
+  transform: translate3d(-120%, 0, 0);
+  opacity: 0;
+  transition: opacity var(--dur-2) var(--ease-out);
+}
+
+.sweep:hover::after,
+.sweep.is-sweeping::after {
+  opacity: 1;
+  animation: zmd-sweep-across 1.15s var(--ease-out) 1;
+}
+
+/* 定位线：hover 时沿卡片边展开 */
+.locate-lines::before,
+.locate-lines::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  background: var(--accent-solid);
+  opacity: 0;
+  transition: opacity var(--dur) var(--ease-out), transform var(--dur-2) var(--ease-out);
+}
+
+.locate-lines::before {
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  transform: scaleX(0);
+  transform-origin: left;
+}
+
+.locate-lines::after {
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  transform: scaleY(0);
+  transform-origin: top;
+}
+
+.locate-lines:hover::before,
+.locate-lines:focus-within::before {
+  opacity: .9;
+  transform: scaleX(1);
+}
+
+.locate-lines:hover::after,
+.locate-lines:focus-within::after {
+  opacity: .9;
+  transform: scaleY(1);
+}
+
+/* ── 8. 波形与频谱 ────────────────────────────────────────────────────── */
+
+.wave {
+  position: relative;
+  height: 22px;
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--line-hi);
+}
+
+.wave::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: url("../album/assets/tex/freq-line.png");
+  background-repeat: repeat-x;
+  background-size: auto 12px;
+  background-position: 0 50%;
+  opacity: .55;
+  animation: zmd-wave-drift 9s linear infinite;
+}
+
+.wave.is-live::before {
+  animation-duration: 2.6s;
+  opacity: .8;
+}
+
+/* 频谱竖条：数据类页面用（用量台账）。已无元素使用，规则保留会误导，移除。 */
+
+/* ── 9. 测绘网格与矩阵 ────────────────────────────────────────────────── */
+
+.hud-grid {
+  background-image:
+    linear-gradient(90deg, var(--line-dim) 1px, transparent 1px),
+    linear-gradient(0deg, var(--line-dim) 1px, transparent 1px);
+  background-size: var(--hud-grid-cell) var(--hud-grid-cell);
+  background-position: 0 0;
+}
+
+/* 四角网格定位块：空状态背景 */
+.hud-matrix {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: .55;
+  background-image:
+    radial-gradient(circle at 0 0, var(--line-hi) 0 1px, transparent 1.5px),
+    radial-gradient(circle at 100% 0, var(--line-hi) 0 1px, transparent 1.5px),
+    radial-gradient(circle at 0 100%, var(--line-hi) 0 1px, transparent 1.5px),
+    radial-gradient(circle at 100% 100%, var(--line-hi) 0 1px, transparent 1.5px);
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+}
+
+/* 数据流：极淡的竖直细线流动，环境级动效 */
+.datarain {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: calc(.10 * var(--ambient-opacity));
+  background-image: repeating-linear-gradient(
+    90deg,
+    transparent 0 158px,
+    var(--line-hi) 158px 159px,
+    transparent 159px 320px
+  );
+  animation: zmd-rain 22s linear infinite;
+}
+
+/* ── 10. 高亮框：选中 / 定位 ──────────────────────────────────────────── */
+
+.focus-frame {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border: 1px solid var(--accent-solid);
+  opacity: 0;
+  transition: opacity var(--dur) var(--ease-out);
+}
+
+.is-selected > .focus-frame,
+[aria-selected="true"] > .focus-frame {
+  opacity: 1;
+}
+
+/* 选中标记：右上角实心小方块 + 内部编号 */
+.mark-selected {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 5px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  font-weight: 700;
+  letter-spacing: var(--track-1);
+  clip-path: polygon(8px 0, 100% 0, 100% 100%, 0 100%, 0 8px);
+  transform: translateY(-100%) scale(.92);
+  transform-origin: right bottom;
+  opacity: 0;
+  transition: opacity var(--dur) var(--ease-out), transform var(--dur-2) var(--ease-mech);
+}
+
+.is-selected > .mark-selected,
+[aria-selected="true"] > .mark-selected {
+  opacity: 1;
+  transform: translateY(-100%) scale(1);
+}
+
+/* ── 11. 分级标题：页头专用 ──────────────────────────────────────────── */
+
+.section-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.section-head .idx {
+  color: var(--accent-ink);
+  font-family: var(--font-latin);
+  font-size: var(--fs-xs);
+  font-weight: 800;
+  letter-spacing: var(--track-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.section-head .title {
+  color: var(--t1);
+  font-family: var(--font-display);
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  letter-spacing: var(--track-3);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.section-head .sub {
+  color: var(--t4);
+  font-size: var(--fs-sm);
+  letter-spacing: var(--track-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.section-head .bar {
+  flex: 1 1 auto;
+  height: 1px;
+  min-width: 12px;
+  background: linear-gradient(90deg, var(--line), transparent);
+}
+
+/* ── 12. 动效宿主修饰 ────────────────────────────────────────────────── */
+
+/* 卡片进入视口时由 JS 挂 is-in；这里只定义「未进入」的状态 */
+.reveal {
+  opacity: 0;
+  transform: translate3d(0, 10px, 0);
+}
+
+.reveal.is-in {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--dur-3) var(--ease-out),
+    transform var(--dur-3) var(--ease-out);
+}
+
+/* 机械展开：面板/抽屉用（高度由 JS 设为 auto 前先测量） */
+.mech-open {
+  transform-origin: top center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scanline,
+  .scanline.is-once,
+  .sweep::after,
+  .wave::before,
+  .datarain,
+  .led {
+    animation: none !important;
+  }
+
+  .reveal {
+    opacity: 1;
+    transform: none;
+  }
+}

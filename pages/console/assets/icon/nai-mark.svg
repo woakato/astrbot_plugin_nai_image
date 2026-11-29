@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="NAI">
+  <title>NAI</title>
+  <!-- 与 layout.css 的 .rail-mark 同几何：36px 方块 → 64 网格，8px 切角 → 14.22 -->
+  <defs>
+    <clipPath id="nai-mark-clip">
+      <path d="M0 0h64v49.78L49.78 64H0Z" />
+    </clipPath>
+  </defs>
+  <g clip-path="url(#nai-mark-clip)">
+    <rect width="64" height="64" fill="#FFFA00" />
+    <!-- 右上折角：8×8 三角，28% 深 -->
+    <path d="M64 0v14.22L49.78 0Z" fill="#191919" opacity=".28" />
+  </g>
+  <text
+    x="33.4"
+    y="40.2"
+    text-anchor="middle"
+    font-family="Novecento, 'HarmonyOS Sans SC', 'Microsoft YaHei', sans-serif"
+    font-size="21.33"
+    font-weight="700"
+    letter-spacing="1.28"
+    fill="#191919"
+  >NAI</text>
+</svg>

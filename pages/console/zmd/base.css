@@ -1,0 +1,408 @@
+/* ============================================================================
+ * zmd/base.css — 基础层
+ *
+ * 顺序：重置 → 画布 → 排版 → 纹理环境层 → 滚动条 → 焦点 → 工具类
+ * 这里只放「全站通用、与具体组件无关」的规则；组件样式在 components.css。
+ * ========================================================================== */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  height: 100%;
+  /* 锚点跳转在工业界面里一律平滑，但 reduced-motion 下关掉 */
+  scroll-behavior: auto;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  /* height 而不是 min-height：album 独立页不加载 layout.css，缺了它会失去确定父高度，
+     .app 的 height:100% 与内层滚动都会失效（审计发现）。 */
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--t2);
+  font-family: var(--font-ui);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-body);
+  line-height: 1.55;
+  letter-spacing: var(--track-1);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+/* 相册/查看器是整屏滚动容器，滚动交给 .scroll，body 不滚 */
+img,
+svg,
+canvas,
+video {
+  display: block;
+  max-width: 100%;
+}
+
+/* icons.js 输出的内联 SVG 不带 width/height：不兜底会按默认 300×150 渲染，
+   在命令面板/标记位这类小容器里会撑成巨大色块。容器给了尺寸的走更具体的规则。 */
+svg {
+  width: 1em;
+  height: 1em;
+  flex: 0 0 auto;
+}
+
+img {
+  /* 图片是视觉主体：不裁切、不滤镜、不透明度动画都不施加默认值 */
+  -webkit-user-drag: none;
+  user-select: none;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+
+button {
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+}
+
+a {
+  color: var(--accent-ink);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+p,
+figure {
+  margin: 0;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-weight: var(--fw-medium);
+  line-height: 1.25;
+  color: var(--t1);
+}
+
+hr {
+  height: 1px;
+  margin: 0;
+  border: 0;
+  background: var(--line);
+}
+
+code,
+kbd,
+samp,
+pre {
+  font-family: var(--font-mono);
+  font-size: .94em;
+}
+
+kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: var(--r-sm);
+  color: var(--t3);
+  font-size: var(--fs-xxs);
+  line-height: 1;
+  letter-spacing: 0;
+}
+
+::selection {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+/* ── 画布容器：全站三个根容器共用 ──────────────────────────────────────── */
+
+#console,
+.console,
+.app {
+  position: relative;
+  isolation: isolate;
+}
+
+/* body 级纹理层太吵；纹理挂在各根容器上，随视图一起切走。
+   只用等高线一张位图：原文件 256×256，按 --tex-contour-size(512) 铺是 2× 放大；
+   网格改由下面的 ::after 矢量渐变负责 —— grid.webp 实际是 32×256 的竖条，
+   按 48×48 方形平铺会把纵横比压扁（这是审计发现的资源-用途不匹配）。 */
+.console::before,
+.app::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-bg);
+  pointer-events: none;
+  background-image: url("../album/assets/tex/contour.webp");
+  background-size: var(--tex-contour-size) auto;
+  background-position: 50% 0;
+  background-repeat: repeat;
+  opacity: 1;
+  filter: var(--tex-filter);
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 100%);
+}
+
+.console::before {
+  opacity: calc(var(--tex-contour) + .008);
+}
+
+.app::before {
+  opacity: calc(var(--tex-contour) + .004);
+}
+
+/* 网格单独一层，让网格线只出现在工作区，不进面板 */
+.console::after,
+.app::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-bg);
+  pointer-events: none;
+  background-image:
+    linear-gradient(90deg, rgba(255, 255, 255, .022) 1px, transparent 1px),
+    linear-gradient(0deg, rgba(255, 255, 255, .022) 1px, transparent 1px);
+  background-size:
+    var(--tex-grid-size) var(--tex-grid-size),
+    var(--tex-grid-size) var(--tex-grid-size);
+  opacity: var(--tex-grid);
+  filter: var(--tex-filter);
+}
+
+html[data-theme="light"] .console::after,
+html[data-theme="light"] .app::after {
+  background-image:
+    linear-gradient(90deg, rgba(20, 20, 15, .06) 1px, transparent 1px),
+    linear-gradient(0deg, rgba(20, 20, 15, .06) 1px, transparent 1px);
+}
+
+/* ── 滚动条：细、无圆角、hover 才亮 ──────────────────────────────────── */
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 0;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hi);
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* ── 焦点：统一 outline，绝不 outline:none ────────────────────────────── */
+
+:focus {
+  outline: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--r-sm);
+}
+
+/* 可编程焦点容器（相册滚动区）不应显示大环 */
+[tabindex="-1"]:focus-visible {
+  outline: none;
+}
+
+/* ── 排版工具类 ───────────────────────────────────────────────────────── */
+
+.u-label {
+  color: var(--t3);
+  font-family: var(--font-latin);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  letter-spacing: var(--track-3);
+  text-transform: uppercase;
+}
+
+.u-caps {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: var(--track-3);
+  text-transform: uppercase;
+}
+
+.u-mono {
+  font-family: var(--font-mono);
+  letter-spacing: 0;
+}
+
+.u-num {
+  font-family: var(--font-latin);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--track-1);
+}
+
+.u-dim {
+  color: var(--t4);
+}
+
+.u-strong {
+  color: var(--t1);
+  font-weight: var(--fw-medium);
+}
+
+.u-nowrap {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.u-rule {
+  display: block;
+  height: 1px;
+  background: var(--line);
+}
+
+/* 工业刻度分割线：两端带短刻，中间渐变淡出 */
+.u-rule-ticked {
+  position: relative;
+  display: block;
+  height: 1px;
+  background: linear-gradient(90deg, var(--line) 0%, var(--line-dim) 50%, var(--line) 100%);
+}
+
+.u-rule-ticked::before,
+.u-rule-ticked::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  width: var(--hud-line);
+  height: 7px;
+  background: var(--line-hi);
+}
+
+.u-rule-ticked::before {
+  left: 0;
+}
+
+.u-rule-ticked::after {
+  right: 0;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  border: 0;
+  white-space: nowrap;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.hidden {
+  display: none !important;
+}
+
+/* ── 文本截断 ─────────────────────────────────────────────────────────── */
+
+.clamp-1,
+.clamp-2,
+.clamp-3 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.clamp-1 {
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+}
+
+.clamp-2 {
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.clamp-3 {
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+/* ── 全局动效兜底 ─────────────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .console::before,
+  .app::before,
+  .console::after,
+  .app::after {
+    animation: none !important;
+  }
+}

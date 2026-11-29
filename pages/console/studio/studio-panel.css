@@ -1,0 +1,1172 @@
+/* ============================================================================
+ * studio/studio-panel.css — 生图台（#view-studio）监视器 · 状态 · 用量 · 槽位 · 法典
+ *
+ * 与 studio.css 同属 #view-studio 作用域，只负责「右侧监视器 + 下方数据面板」。
+ * 所有动画与真实状态绑定：加载态只在请求进行中出现，进度条不虚构数值。
+ * ========================================================================== */
+
+/* ── 1. 监视器卡片 ──────────────────────────────────────────────────── */
+
+#view-studio .result-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+#view-studio .result-card-header {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 46px;
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--line);
+}
+
+#view-studio .result-header-badge {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+#view-studio .result-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+  min-height: 520px;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(255, 250, 0, .022), transparent 60%),
+    var(--bg-deep);
+}
+
+/* ── 2. 待命空态：雷达环 ────────────────────────────────────────────── */
+
+#view-studio .empty-state {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  min-height: 280px;
+  padding: var(--sp-6) var(--sp-4);
+  text-align: center;
+}
+
+/* 待命区底纹：极淡的扫描网格 */
+#view-studio .empty-state::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(90deg, rgba(255, 255, 255, .022) 1px, transparent 1px),
+    linear-gradient(0deg, rgba(255, 255, 255, .022) 1px, transparent 1px);
+  background-size: 40px 40px;
+  mask-image: radial-gradient(circle at 50% 42%, #000 0%, transparent 66%);
+  -webkit-mask-image: radial-gradient(circle at 50% 42%, #000 0%, transparent 66%);
+}
+
+#view-studio .tactical-hud-radar {
+  position: relative;
+  width: 132px;
+  height: 132px;
+  flex: 0 0 132px;
+  display: grid;
+  place-items: center;
+  margin-bottom: var(--sp-2);
+}
+
+#view-studio .radar-circle-outer,
+#view-studio .radar-circle-inner {
+  position: absolute;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+}
+
+#view-studio .radar-circle-outer {
+  inset: 0;
+  background:
+    conic-gradient(from 0deg, transparent 0deg, var(--accent-haze) 40deg, transparent 90deg),
+    transparent;
+  animation: zmd-ring-rotate 9s linear infinite;
+}
+
+#view-studio .radar-circle-inner {
+  inset: 22px;
+  border-color: var(--line-hi);
+  border-style: dashed;
+  opacity: .7;
+}
+
+#view-studio .radar-cross-h,
+#view-studio .radar-cross-v {
+  position: absolute;
+  background: var(--line-dim);
+}
+
+#view-studio .radar-cross-h {
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+}
+
+#view-studio .radar-cross-v {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+}
+
+#view-studio .radar-scanner {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, var(--accent-haze), transparent 60deg, transparent);
+  animation: zmd-ring-rotate 4.4s linear infinite;
+  opacity: .55;
+}
+
+#view-studio .radar-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  background: var(--void);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  color: var(--t4);
+}
+
+#view-studio .radar-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+#view-studio .empty-text-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: 40ch;
+}
+
+#view-studio .empty-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-family: var(--font-display);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: var(--track-3);
+  text-transform: uppercase;
+}
+
+#view-studio .empty-title {
+  color: var(--t1);
+  font-size: var(--fs-md);
+  font-weight: 500;
+  letter-spacing: var(--track-2);
+}
+
+#view-studio .empty-desc {
+  color: var(--t4);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+/* ── 3. 加载态 ─────────────────────────────────────────────────────── */
+
+#view-studio .loading-state {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  min-height: 280px;
+  padding: var(--sp-6) var(--sp-4);
+  text-align: center;
+}
+
+#view-studio .tactical-loader {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  flex: 0 0 72px;
+  display: grid;
+  place-items: center;
+}
+
+#view-studio .loader-hex-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 10px);
+  gap: 5px;
+  transform: rotate(45deg);
+}
+
+#view-studio .hex-block {
+  width: 10px;
+  height: 10px;
+  background: var(--accent);
+  animation: zmd-hex-pulse 1.5s var(--ease-in-out) infinite;
+}
+
+#view-studio .hex-block.b1 {
+  animation-delay: 0s;
+}
+
+#view-studio .hex-block.b2 {
+  animation-delay: .18s;
+}
+
+#view-studio .hex-block.b3 {
+  animation-delay: .36s;
+}
+
+#view-studio .hex-block.b4 {
+  animation-delay: .54s;
+}
+
+#view-studio .loader-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1px solid var(--line-dim);
+  border-top-color: var(--accent-line);
+  animation: zmd-ring-rotate 1.6s linear infinite;
+}
+
+#view-studio .loading-info {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: 42ch;
+}
+
+#view-studio .loading-tag {
+  color: var(--accent-ink);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  letter-spacing: var(--track-4);
+  text-transform: uppercase;
+}
+
+#view-studio .loading-text {
+  color: var(--t2);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  min-height: 1.6em;
+}
+
+/* 加载进度：不确定态扫光（后端不返回百分比时不虚构） */
+#view-studio .loading-bar-wrap {
+  position: relative;
+  width: min(260px, 70%);
+  height: 3px;
+  background: var(--track);
+  overflow: hidden;
+}
+
+#view-studio .loading-bar-inner {
+  position: absolute;
+  inset: 0;
+  width: 38%;
+  background: var(--accent);
+  animation: zmd-progress-indeterminate 1.5s var(--ease-in-out) infinite;
+}
+
+#view-studio .loading-hint {
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  letter-spacing: var(--track-2);
+}
+
+/* ── 4. 错误态 ─────────────────────────────────────────────────────── */
+
+#view-studio .error-state {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 280px;
+  padding: var(--sp-6) var(--sp-4);
+  text-align: center;
+  border: 1px solid color-mix(in srgb, var(--err) 26%, transparent);
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--err) 5%, transparent);
+}
+
+#view-studio .error-tactical-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  background: var(--err-soft);
+  border: 1px solid color-mix(in srgb, var(--err) 34%, transparent);
+  border-radius: var(--r-sm);
+  color: var(--err);
+  animation: zmd-shake var(--dur-3) var(--ease-out) 1;
+}
+
+#view-studio .error-tactical-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+#view-studio .error-tag {
+  color: var(--err);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  letter-spacing: var(--track-4);
+  text-transform: uppercase;
+}
+
+#view-studio .error-title {
+  color: var(--t1);
+  font-size: var(--fs-md);
+  font-weight: 500;
+  letter-spacing: var(--track-2);
+}
+
+#view-studio .error-msg {
+  max-width: 52ch;
+  color: var(--notice-err-fg);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+#view-studio .retry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  margin-top: 4px;
+  padding: 0 var(--sp-3);
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-sm);
+  color: var(--accent-fg);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  letter-spacing: var(--track-1);
+  cursor: pointer;
+}
+
+#view-studio .retry-btn:hover {
+  filter: brightness(var(--hover-lift));
+}
+
+/* ── 5. 指令流转链路 ───────────────────────────────────────────────── */
+
+#view-studio .merge-info {
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  overflow: hidden;
+}
+
+#view-studio .merge-info-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 8px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line-dim);
+}
+
+#view-studio .merge-header-left {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+#view-studio .merge-dot {
+  width: 5px;
+  height: 5px;
+  flex: 0 0 5px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+#view-studio .merge-title-text {
+  color: var(--t4);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--track-2);
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#view-studio .merge-tag {
+  flex: 0 0 auto;
+  color: var(--ok);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--track-1);
+}
+
+#view-studio .merge-steps {
+  display: flex;
+  flex-direction: column;
+  /* 链路里每一步都是完整提示词，动辄上千字：不限高时这个面板会把结果图顶到
+     好几屏之外（窄屏尤其明显，实测 293px 宽、两步长提示词 → 面板 647px）。
+     限制可视高度、内部滚动，全文仍可读到。 */
+  max-height: 180px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+#view-studio .merge-step {
+  display: grid;
+  grid-template-columns: 24px 96px minmax(0, 1fr);
+  gap: 6px;
+  align-items: baseline;
+  padding: 5px 8px;
+  border-top: 1px solid var(--line-dim);
+  min-width: 0;
+}
+
+#view-studio .merge-step:first-child {
+  border-top: 0;
+}
+
+#view-studio .merge-step-num {
+  color: var(--accent-ink);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+}
+
+#view-studio .merge-step-label {
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--track-2);
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#view-studio .merge-step-value,
+#view-studio .merge-step-body {
+  color: var(--t2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  word-break: break-word;
+  min-width: 0;
+}
+
+/* ── 6. 结果网格 ───────────────────────────────────────────────────── */
+
+#view-studio .result-grid {
+  display: grid;
+  /* auto-fill 会「预留」空列：结果列 456px 时它排 2 列 × 224px，只出 1 张图就只占左半，
+     右边 227px 全空（用户反馈箭头所指的大片空白）。auto-fit 会把空轨道折叠掉，
+     单图撑满整列；多图时与原来完全一致。 */
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--sp-2);
+  align-items: start;
+}
+
+#view-studio .result-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--media-frame);
+  border: 1px solid var(--media-line);
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  animation: zmd-image-resolve var(--dur-3) var(--ease-out) both;
+}
+
+#view-studio .result-item:hover {
+  border-color: var(--media-line-hi);
+}
+
+#view-studio .result-item img {
+  width: 100%;
+  height: auto;
+  cursor: zoom-in;
+  background: var(--void);
+}
+
+#view-studio .result-item-actions {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  display: flex;
+  gap: 3px;
+  opacity: 0;
+  transform: translate3d(0, -4px, 0);
+  transition:
+    opacity var(--dur) var(--ease-out),
+    transform var(--dur-2) var(--ease-out);
+}
+
+#view-studio .result-item:hover .result-item-actions,
+#view-studio .result-item:focus-within .result-item-actions {
+  opacity: 1;
+  transform: none;
+}
+
+#view-studio .result-item-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  background: rgba(6, 6, 6, .8);
+  border: 1px solid var(--media-line);
+  border-radius: 2px;
+  color: var(--media-fg-dim);
+  cursor: pointer;
+}
+
+#view-studio .result-item-action:hover {
+  color: var(--accent-ink);
+  border-color: var(--accent-line);
+}
+
+#view-studio .result-item-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 6px;
+  background: rgba(6, 6, 6, .92);
+  color: var(--media-fg-dim);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── 7. 用量台账 ───────────────────────────────────────────────────── */
+
+#view-studio .usage-card {
+  display: flex;
+  flex-direction: column;
+}
+
+#view-studio .usage-card-header {
+  flex-wrap: wrap;
+}
+
+#view-studio .usage-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+}
+
+#view-studio .usage-range-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: var(--input);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+
+#view-studio .usage-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+}
+
+/* 概览：四格指标 */
+#view-studio .usage-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 1px;
+  background: var(--line-dim);
+  border: 1px solid var(--line-dim);
+  border-radius: var(--r-sm);
+  overflow: hidden;
+}
+
+#view-studio .usage-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 8px;
+  background: var(--card);
+  min-width: 0;
+}
+
+#view-studio .usage-stat-label {
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--track-2);
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#view-studio .usage-stat-value {
+  color: var(--t1);
+  font-family: var(--font-latin);
+  font-size: var(--fs-lg);
+  font-weight: 800;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#view-studio .usage-stat-value.usage-unit {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--t2);
+  font-family: var(--font-mono);
+}
+
+#view-studio .usage-stat-sub {
+  color: var(--t5);
+  font-size: 9px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 柱状图：自定义 flex 柱，不引图表库 */
+#view-studio .usage-chart-wrap {
+  position: relative;
+  padding: var(--sp-2) 0 0;
+  min-height: 120px;
+}
+
+#view-studio .usage-chart {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 116px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+#view-studio .usage-grid-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--line-dim);
+  pointer-events: none;
+}
+
+/* 用量柱是 SVG <rect>（studio/app.js:1797）：flex / background / border-radius 在 SVG 里都无效，
+   必须用 fill 与 transform-box，否则柱子会是默认黑色且没有入场动画。 */
+#view-studio .usage-bar {
+  fill: var(--accent);
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: zmd-bar-fill-y var(--dur-3) var(--ease-out) backwards;
+  animation-delay: calc(min(var(--i, 0), 30) * 12ms);
+}
+
+#view-studio .usage-bar.is-empty {
+  fill: var(--surface-3);
+}
+
+#view-studio .usage-axis-text {
+  position: absolute;
+  bottom: 0;
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+/* 上游余额线 */
+#view-studio .usage-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--ok);
+  opacity: .55;
+  pointer-events: none;
+}
+
+#view-studio .usage-line-upstream {
+  background: var(--warn);
+  border-top: 1px dashed var(--warn);
+  opacity: .7;
+}
+
+/* 明细 */
+#view-studio .usage-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+#view-studio .usage-bd-items {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+#view-studio .usage-bd-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--fs-xs);
+}
+
+#view-studio .usage-bd-tag {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 5px;
+  background: var(--surface-2);
+  border-radius: 2px;
+  color: var(--t4);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+}
+
+#view-studio .usage-bd-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#view-studio .usage-bd-item b {
+  color: var(--t2);
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+#view-studio .usage-empty {
+  padding: var(--sp-5) var(--sp-3);
+  color: var(--t5);
+  font-size: var(--fs-sm);
+  text-align: center;
+  line-height: 1.6;
+}
+
+/* ── 8. 画风槽位表 ─────────────────────────────────────────────────── */
+
+#view-studio .slot-head {
+  display: grid;
+  /* 第 4 列放「全局启用/全局生效 + 删除」两个按钮：实测两键合计 100px，
+     原实现只给 44px，导致第二个按钮越过卡片右边界、被 overflow:hidden 裁掉 43px。 */
+  grid-template-columns: minmax(0, 1.2fr) 96px minmax(0, 1.6fr) 104px;
+  gap: 5px;
+  padding: 0 6px 4px;
+  border-bottom: 1px solid var(--line-dim);
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--track-2);
+  text-transform: uppercase;
+}
+
+#view-studio .slot-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+#view-studio .slot-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) 96px minmax(0, 1.6fr) 104px;
+  gap: 5px;
+  align-items: center;
+  /* 选中态（当前全局生效的画风）整行高亮：左侧黄条 + 淡黄底 */
+  padding: 2px 3px;
+  border-radius: 2px;
+}
+
+#view-studio .slot-row.is-active {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent-solid);
+}
+
+/* 三个输入框原本被 .acrylic-input 的 min-height:var(--ctrl-h)=36px 撑高，
+   而「全局生效」是 28px、「删除」是 36px —— 同一行三个高度（实测 34/28/36）。
+   这里统一到 --ctrl-h-sm，行内的控件才真正对齐。 */
+#view-studio .slot-row input,
+#view-studio .slot-row select {
+  width: 100%;
+  height: var(--ctrl-h-sm, 28px);
+  min-height: var(--ctrl-h-sm, 28px);
+  padding: 0 6px;
+  background: var(--input);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  color: var(--t1);
+  font-size: var(--fs-xs);
+  line-height: calc(var(--ctrl-h-sm, 28px) - 2px);
+  outline: none;
+}
+
+#view-studio .slot-row input:focus,
+#view-studio .slot-row select:focus {
+  border-color: var(--accent-line);
+}
+
+#view-studio .slot-row-actions {
+  display: flex;
+  gap: 3px;
+}
+
+/* 两个动作按钮不参与「各自撑满」：删除按钮固定宽度，全局启用按钮吃掉剩余空间 */
+#view-studio .slot-row-actions > .btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  /* 与同行的输入框同高（.btn 默认 --ctrl-h=36px，会比输入框高 8px） */
+  height: var(--ctrl-h-sm, 28px);
+}
+
+#view-studio .slot-row-actions > .btn-slot-apply {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#view-studio .btn-slot-apply {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  /* 宽度由 flex 分配：它和「删除」并排放在 104px 的动作列里，
+     原来的 width:100% 会把整列吃满、把「删除」挤到卡片外。 */
+  width: auto;
+  min-width: 0;
+  padding: 0 4px;
+  height: 28px;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  color: var(--t3);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  cursor: pointer;
+}
+
+#view-studio .btn-slot-apply:hover {
+  border-color: var(--accent-line);
+  color: var(--accent-ink);
+}
+
+#view-studio .slot-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+/* ── 9. 法典检索 ───────────────────────────────────────────────────── */
+
+#view-studio .grimoire-search-row {
+  display: flex;
+  gap: 5px;
+}
+
+#view-studio .grimoire-search-row .input {
+  flex: 1 1 auto;
+}
+
+#view-studio .grimoire-search-row .btn {
+  flex: 0 0 auto;
+  height: 34px;
+}
+
+#view-studio .grimoire-results {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+#view-studio .grimoire-item {
+  padding: 6px 8px;
+  background: var(--surface-1);
+  border: 1px solid var(--line-dim);
+  border-radius: var(--r-sm);
+}
+
+#view-studio .grimoire-item-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+#view-studio .grimoire-item-title {
+  color: var(--t1);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+#view-studio .grimoire-item-meta {
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#view-studio .grimoire-item-tags {
+  margin-top: 3px;
+  color: var(--t3);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+#view-studio .grimoire-empty {
+  padding: var(--sp-3);
+  color: var(--t5);
+  font-size: var(--fs-xs);
+  text-align: center;
+}
+
+#view-studio .grimoire-hint code {
+  padding: 0 3px;
+  background: var(--surface-2);
+  border-radius: 2px;
+  color: var(--t3);
+}
+
+/* ── 10. 旧画廊对话框（入口已下线，保留样式避免空引用报错） ───────── */
+
+#view-studio .gallery-dialog {
+  width: min(1080px, 94vw);
+  max-height: 88vh;
+  padding: 0;
+  background: var(--card);
+  border: 1px solid var(--line-hi);
+  border-radius: var(--r);
+  color: var(--t2);
+  overflow: hidden;
+}
+
+#view-studio .gallery-dialog::backdrop {
+  background: var(--mask);
+  backdrop-filter: blur(2px);
+}
+
+#view-studio .gallery-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+  padding: 0 var(--sp-3);
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--line);
+}
+
+#view-studio .gallery-heading {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#view-studio .gallery-title {
+  color: var(--t1);
+  font-size: var(--fs-md);
+  font-weight: 500;
+  letter-spacing: var(--track-2);
+}
+
+#view-studio .gallery-hint {
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--track-1);
+}
+
+#view-studio .gallery-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  color: var(--t3);
+  cursor: pointer;
+}
+
+#view-studio .gallery-icon-btn:hover {
+  border-color: var(--line-hi);
+  color: var(--t1);
+}
+
+#view-studio .gallery-toolbar {
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--line-dim);
+}
+
+#view-studio .gallery-search-wrap {
+  display: flex;
+  gap: 5px;
+}
+
+#view-studio .gallery-body {
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: var(--sp-3);
+}
+
+#view-studio .gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 6px;
+}
+
+#view-studio .gallery-status {
+  color: var(--t5);
+  font-size: var(--fs-xs);
+  text-align: center;
+}
+
+#view-studio .gallery-pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: var(--sp-2) var(--sp-3);
+  border-top: 1px solid var(--line);
+}
+
+#view-studio .gallery-prompt-panel {
+  padding: var(--sp-3);
+  background: var(--surface-1);
+  border-top: 1px solid var(--line-dim);
+}
+
+#view-studio .gallery-prompt-title {
+  color: var(--t1);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
+#view-studio .gallery-prompt {
+  margin-top: 4px;
+  color: var(--t2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+#view-studio .gallery-meta-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+#view-studio .gallery-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  background: var(--surface-2);
+  border-radius: 2px;
+  color: var(--t4);
+  font-family: var(--font-mono);
+  font-size: 8px;
+}
+
+/* ── 11. 响应式 ────────────────────────────────────────────────────── */
+
+@media (max-width: 900px) {
+  #view-studio .result-body {
+    min-height: 240px;
+  }
+
+  /* 动作列同样要给足两键的宽度（48 + 3 + 53 = 104px）：原 44px 在 390px
+     视口下让「删除」越出卡片 22px。 */
+  #view-studio .slot-head,
+  #view-studio .slot-row {
+    grid-template-columns: minmax(0, 1fr) 76px 104px;
+  }
+
+  #view-studio .slot-head span:nth-child(3),
+  #view-studio .slot-row > :nth-child(3) {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  #view-studio .result-grid {
+    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  }
+
+  #view-studio .merge-step {
+    grid-template-columns: 20px minmax(0, 1fr);
+  }
+
+  #view-studio .merge-step-label {
+    display: none;
+  }
+}
+
+/* ── 12. 减弱动效 ──────────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  #view-studio .radar-circle-outer,
+  #view-studio .radar-scanner,
+  #view-studio .loader-ring,
+  #view-studio .hex-block,
+  #view-studio .loading-bar-inner,
+  #view-studio .error-tactical-icon,
+  #view-studio .result-item,
+  #view-studio .usage-bar {
+    animation: none !important;
+  }
+
+  #view-studio .result-item-actions {
+    transition: none !important;
+  }
+}

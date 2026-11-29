@@ -1,0 +1,1330 @@
+/* ============================================================================
+ * studio/studio.css — 生图台（#view-studio）布局 · 顶栏 · 卡片 · 表单 · 动作条
+ *
+ * 作用域：全部以 #view-studio 开头，不污染相册与配置页。
+ * 取代：app.scoped.css（原样式）+ zmd-studio.css（皮肤补丁）+ console-fix.css（配色补丁）。
+ *
+ * 视觉基准：深色工业控制台。输入框为下沉色（--input），不再是纸白底，
+ * 因此不再需要 console-fix.css 那种「钉死浅色」的 !important 补丁。
+ * ========================================================================== */
+
+#view-studio {
+  /* 不要写 position: relative —— 会覆盖 .view 的 absolute+inset:0，
+     容器高度变成内容高度（实测 clientHeight 2059 / stage 900），
+     结果既没有滚动条、超出部分又被 .stage 的 overflow:hidden 裁掉。 */
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: var(--bg);
+  scrollbar-gutter: stable;
+}
+
+/* ── 1. 背景层：静态等高线纹理（与相册同款）+ 网格 + 光晕 ───────────── */
+
+/* 原来是 <canvas> 每帧重绘的动态等高线地形；改成与相册一致的一张静态位图
+   （zmd/base.css 给 .app/.console 用的就是这张）。省掉整块 rAF 绘制，
+   视觉上也与相册视图统一。
+   定位：绝对定位在 .studio-app 内（不是 fixed），高度由内容撑开 → 背景随内容滚动；
+   左右用 calc(50% - 50vw) 撑到视口宽，避免被 .studio-app 的 max-width 收窄。 */
+#view-studio .contour-tex {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(50% - 50vw);
+  right: calc(50% - 50vw);
+  z-index: -1;
+  pointer-events: none;
+  background-image: url("../album/assets/tex/contour.webp");
+  background-size: var(--tex-contour-size) auto;
+  background-position: 50% 0;
+  background-repeat: repeat;
+  opacity: calc(var(--tex-contour) + .008);
+  filter: var(--tex-filter);
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 100%);
+}
+
+#view-studio .bg-grid-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(0deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 64px 64px;
+  mask-image: radial-gradient(ellipse at 50% 0%, #000 0%, transparent 72%);
+  -webkit-mask-image: radial-gradient(ellipse at 50% 0%, #000 0%, transparent 72%);
+}
+
+#view-studio .bg-halo-accent {
+  position: fixed;
+  top: -180px;
+  left: 50%;
+  width: min(900px, 120vw);
+  height: 420px;
+  transform: translateX(-50%);
+  z-index: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 50%, var(--accent-haze), transparent 68%);
+  opacity: .8;
+  animation: zmd-halo-pulse 12s var(--ease-in-out) infinite;
+}
+
+/* ── 2. 根容器 ──────────────────────────────────────────────────────── */
+
+#view-studio .studio-app {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  /* .view 是 flex 列容器（height 由 inset:0 定死），默认 flex:0 1 auto 会把这一列
+     **压缩到视口高**，内容只是溢出（实测 .studio-app 900px / 内容 2397px）。
+     背景纹理挂在这层里、要覆盖整段内容高度，所以禁止收缩、按内容长高。 */
+  flex: 0 0 auto;
+  min-height: 100%;
+  max-width: 1680px;
+  margin: 0 auto;
+  padding: 0 var(--page-pad) var(--sp-10);
+}
+
+/* ── 3. 顶栏：系统状态条 ────────────────────────────────────────────── */
+
+#view-studio .app-header {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-height: var(--topbar);
+  margin: 0 calc(var(--page-pad) * -1);
+  padding: 0 var(--page-pad);
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line);
+}
+
+/* 顶部装饰条：一段黄线 + 一段刻度 */
+#view-studio .header-decor-strip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+#view-studio .header-decor-strip::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 96px;
+  height: 2px;
+  background: var(--accent);
+}
+
+#view-studio .header-decor-strip::after {
+  content: "";
+  position: absolute;
+  left: 96px;
+  right: 0;
+  top: 0;
+  height: 1px;
+  background-image: repeating-linear-gradient(
+    90deg,
+    var(--line-hi) 0 1px,
+    transparent 1px 9px
+  );
+  opacity: .5;
+}
+
+#view-studio .header-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+/* LOGO：切角方框 + EF 字样 */
+#view-studio .header-logo-box {
+  flex: 0 0 auto;
+}
+
+#view-studio .logo-rhombus {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%);
+}
+
+#view-studio .logo-inner {
+  font-family: var(--font-display);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  letter-spacing: var(--track-1);
+}
+
+#view-studio .header-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+#view-studio .header-tag {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+#view-studio .pulse-indicator {
+  width: 5px;
+  height: 5px;
+  flex: 0 0 5px;
+  border-radius: 50%;
+  background: var(--ok);
+  animation: zmd-led-breathe 3.2s var(--ease-in-out) infinite;
+}
+
+/* 状态为异常时由 JS 改色（沿用既有 .status-dot 语义） */
+#view-studio .header-tag .tag-text {
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--track-3);
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#view-studio .header-title {
+  color: var(--t1);
+  font-family: var(--font-ui);
+  font-size: var(--fs-md);
+  font-weight: 500;
+  letter-spacing: var(--track-2);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#view-studio .header-subtitle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--track-2);
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#view-studio .sub-lead {
+  color: var(--t4);
+}
+
+#view-studio .sub-sep {
+  color: var(--line-hi);
+}
+
+#view-studio .header-right {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  /* 允许收缩：base_url 可能很长（HTTPS://…），写死 0 0 auto 会把顶栏撑出视口 */
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+#view-studio .status-pill-group {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 8px;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+
+@media (max-width: 720px) {
+  #view-studio .status-pill-group {
+    display: none;
+  }
+}
+
+#view-studio .tech-label {
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--track-3);
+}
+
+#view-studio .badge {
+  max-width: 190px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* base_url 徽章是最长的那个，给它单独的上限并允许省略 */
+#view-studio #baseUrlBadge {
+  max-width: 260px;
+}
+
+/* ── 4. 主网格：左参数 / 中画风与用量 / 右监视器 ───────────────────── */
+
+#view-studio .app-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, .96fr) minmax(0, 1.04fr);
+  grid-template-areas:
+    "config result style"
+    "usage  result style";
+  grid-template-rows: auto auto;
+  gap: var(--block-gap);
+  align-items: start;
+  padding-top: var(--block-gap);
+}
+
+/* ── 4. 主网格：左（提示词/画风槽位/启动）· 中（调用格式/采样/用量）· 右（监视器） ──
+ * 右列最宽：它是产出物（图），图片按 auto-fit 撑满整列；左列次宽放提示词与画师串表。 */
+
+#view-studio .app-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.92fr) minmax(0, 1.42fr);
+  grid-template-areas: "left mid right";
+  gap: var(--block-gap);
+  align-items: start;
+  padding-top: var(--block-gap);
+}
+
+#view-studio .app-main > .col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--block-gap);
+  min-width: 0;
+}
+
+#view-studio .app-main > .col-left {
+  grid-area: left;
+}
+
+#view-studio .app-main > .col-mid {
+  grid-area: mid;
+}
+
+#view-studio .app-main > .col-right {
+  grid-area: right;
+  /* 撑满整行：否则右列只有卡片自身高度，sticky 没有可吸附的空间，
+     左/中列滚动时监视器会跟着滚出去。 */
+  align-self: stretch;
+}
+
+#view-studio .result-section {
+  min-width: 0;
+  position: sticky;
+  top: calc(var(--topbar) + var(--sp-4));
+}
+
+#view-studio .style-section,
+#view-studio .usage-section {
+  min-width: 0;
+}
+
+#view-studio .style-section,
+#view-studio .usage-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--block-gap);
+}
+
+/* ── 5. 卡片 ────────────────────────────────────────────────────────── */
+
+#view-studio .card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  overflow: hidden;
+  animation: zmd-layer-in var(--dur-3) var(--ease-out) both;
+}
+
+#view-studio .card::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 1px;
+  background: linear-gradient(90deg, var(--accent-solid) 0 28px, var(--line-hi) 28px 60%, transparent);
+  opacity: .5;
+  pointer-events: none;
+}
+
+#view-studio .card:hover {
+  border-color: var(--line-hi);
+}
+
+#view-studio .card-header {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 50px;
+  padding: 15px var(--sp-5);
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--line);
+}
+
+#view-studio .card-num-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  width: 38px;
+  flex: 0 0 38px;
+  height: 32px;
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-sm);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%);
+}
+
+#view-studio .card-number {
+  color: var(--accent-fg);
+  font-family: var(--font-latin);
+  font-size: var(--fs-md);
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+#view-studio .card-sec-tag {
+  color: rgba(25, 25, 25, .62);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: var(--track-2);
+  line-height: 1;
+}
+
+#view-studio .card-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+#view-studio .card-title {
+  color: var(--t1);
+  font-size: var(--fs-base);
+  font-weight: 500;
+  letter-spacing: var(--track-2);
+  text-transform: uppercase;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#view-studio .card-sub-code {
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--track-3);
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#view-studio .card-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+  min-width: 0;
+}
+
+/* ── 6. 表单字段 ────────────────────────────────────────────────────── */
+
+#view-studio .field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+#view-studio .field-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+#view-studio .field-label {
+  color: var(--t3);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  letter-spacing: var(--track-2);
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#view-studio .label-bracket {
+  color: var(--t5);
+  font-family: var(--font-mono);
+}
+
+#view-studio .field-tech-tag {
+  flex: 0 0 auto;
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--track-2);
+}
+
+#view-studio .field-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  color: var(--t4);
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+  letter-spacing: 0;
+}
+
+#view-studio .hint-icon {
+  flex: 0 0 auto;
+  color: var(--t5);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+#view-studio .input,
+#view-studio .textarea,
+#view-studio .select,
+#view-studio .acrylic-input {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px var(--sp-2);
+  background: var(--input) !important;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  color: var(--t1) !important;
+  font-family: var(--font-ui);
+  font-size: var(--fs-base);
+  line-height: 1.5;
+  outline: none;
+  box-shadow: inset 0 1px 0 rgba(0, 0, 0, .5);
+  transition:
+    border-color var(--dur) var(--ease-out),
+    box-shadow var(--dur) var(--ease-out);
+}
+
+#view-studio .input:hover,
+#view-studio .textarea:hover,
+#view-studio .select:hover {
+  border-color: var(--line-hi);
+}
+
+#view-studio .input:focus,
+#view-studio .textarea:focus,
+#view-studio .select:focus {
+  border-color: var(--accent-line);
+  box-shadow: inset 0 1px 0 rgba(0, 0, 0, .5), 0 0 0 3px var(--accent-haze);
+}
+
+#view-studio .textarea {
+  min-height: 76px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  resize: vertical;
+}
+
+#view-studio .select {
+  cursor: pointer;
+  appearance: none;
+  padding-right: 26px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--t4) 50%),
+    linear-gradient(135deg, var(--t4) 50%, transparent 50%);
+  background-position: calc(100% - 13px) calc(50% + 1px), calc(100% - 8px) calc(50% + 1px);
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+
+#view-studio .select option {
+  background: var(--popover);
+  color: var(--t1);
+}
+
+#view-studio .input::placeholder,
+#view-studio .textarea::placeholder {
+  color: var(--t4) !important;
+  opacity: 1;
+}
+
+#view-studio .input:disabled,
+#view-studio .textarea:disabled,
+#view-studio .select:disabled {
+  background: var(--surface-1) !important;
+  color: var(--t4) !important;
+  cursor: not-allowed;
+}
+
+#view-studio .input-wrap,
+#view-studio .select-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+
+#view-studio .grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-3);
+}
+
+#view-studio .cols-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-3);
+}
+
+#view-studio .cols-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+
+/* ── 7. 调用格式分段器 ─────────────────────────────────────────────── */
+
+#view-studio .format-toggle-group {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+#view-studio .format-toggle-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 8px 10px;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  color: var(--t4);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out),
+    color var(--dur) var(--ease-out);
+}
+
+#view-studio .format-toggle-btn:hover {
+  border-color: var(--line-hi);
+  color: var(--t2);
+}
+
+#view-studio .format-toggle-btn.active {
+  background: var(--selected-bg);
+  border-color: var(--accent-line);
+  color: var(--t1);
+}
+
+#view-studio .format-toggle-btn.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  background: var(--accent-solid);
+}
+
+#view-studio .format-toggle-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--line-hi);
+  margin-bottom: 2px;
+  transition: background var(--dur) var(--ease-out);
+}
+
+#view-studio .format-toggle-btn.active .format-toggle-dot {
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent-glow);
+}
+
+#view-studio .format-toggle-label {
+  font-size: var(--fs-base);
+  font-weight: 500;
+  letter-spacing: var(--track-1);
+}
+
+#view-studio .format-toggle-sub {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--track-1);
+  color: var(--t5);
+}
+
+/* 渠道切换（官方协议）：横排小按钮 */
+#view-studio .channel-toggle-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+#view-studio .channel-toggle-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  color: var(--t3);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  transition:
+    border-color var(--dur) var(--ease-out),
+    background var(--dur) var(--ease-out),
+    color var(--dur) var(--ease-out);
+}
+
+#view-studio .channel-toggle-btn:hover {
+  border-color: var(--line-hi);
+  color: var(--t1);
+}
+
+#view-studio .channel-toggle-btn.active {
+  background: var(--selected-bg);
+  border-color: var(--accent-line);
+  color: var(--t1);
+}
+
+#view-studio .channel-toggle-badge {
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: var(--track-1);
+}
+
+#view-studio .channel-toggle-label {
+  font-weight: 500;
+}
+
+#view-studio .channel-toggle-sub {
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: 8px;
+}
+
+#view-studio .channel-toggle-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* ── 8. 参考图网格 ─────────────────────────────────────────────────── */
+
+#view-studio .ref-grid-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#view-studio .ref-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 6px;
+}
+
+#view-studio .ref-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+
+#view-studio .ref-thumb {
+  position: relative;
+  aspect-ratio: 1;
+  background: var(--void);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+#view-studio .ref-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+#view-studio .ref-item-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+#view-studio .ref-item-meta {
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#view-studio .ref-item-controls {
+  display: flex;
+  gap: 3px;
+}
+
+#view-studio .ref-strength-input,
+#view-studio .ref-caption-select {
+  width: 100%;
+  height: 22px;
+  padding: 0 4px;
+  background: var(--input);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  color: var(--t2);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  outline: none;
+}
+
+#view-studio .ref-item-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  background: rgba(6, 6, 6, .78);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  color: var(--t3);
+  cursor: pointer;
+}
+
+#view-studio .ref-item-remove:hover {
+  color: var(--err);
+  border-color: var(--err);
+}
+
+/* ── 9. 多角色坐标行 ───────────────────────────────────────────────── */
+
+#view-studio .char-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+#view-studio .char-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 74px 74px 28px;
+  gap: 5px;
+  align-items: center;
+}
+
+#view-studio .char-prompt,
+#view-studio .char-coord {
+  width: 100%;
+  height: 28px;
+  padding: 0 6px;
+  background: var(--input);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  color: var(--t1);
+  font-size: var(--fs-xs);
+  outline: none;
+}
+
+#view-studio .char-coord {
+  font-family: var(--font-mono);
+  text-align: center;
+}
+
+#view-studio .char-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  color: var(--t3);
+  cursor: pointer;
+}
+
+#view-studio .char-remove:hover {
+  color: var(--err);
+  border-color: var(--err);
+}
+
+/* ── 10. 成本徽标 / 状态提示 ───────────────────────────────────────── */
+
+#view-studio .cost-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  margin-top: 2px;
+  padding: 0 6px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-sm);
+  color: var(--accent-ink);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--track-1);
+  white-space: nowrap;
+  width: fit-content;
+}
+
+#view-studio .cost-badge-high {
+  background: var(--warn-soft);
+  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+  color: var(--warn);
+}
+
+#view-studio .openai-config-status {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  background: var(--err-soft);
+  border-left: 2px solid var(--err);
+  color: var(--notice-err-fg);
+  font-size: var(--fs-xs);
+}
+
+#view-studio .openai-config-status .status-dot {
+  background: var(--err);
+}
+
+#view-studio .btn-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--t3);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  transition: color var(--dur) var(--ease-out);
+}
+
+#view-studio .btn-link:hover {
+  color: var(--accent-ink);
+}
+
+#view-studio .btn-link .link-icon {
+  color: var(--accent-ink);
+}
+
+/* ── 11. 动作控制条 ────────────────────────────────────────────────── */
+
+#view-studio .action-bar-container {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-sticky);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--sp-3);
+  margin-top: var(--sp-1);
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  backdrop-filter: blur(10px);
+}
+
+#view-studio .action-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* 主执行键独占一行：工业控制台里「启动」必须是最强的单一动作 */
+#view-studio .action-bar > .btn-primary.tactical-btn {
+  flex: 1 1 100%;
+}
+
+#view-studio .action-bar > .btn-trial {
+  flex: 1 1 auto;
+}
+
+#view-studio .action-bar > .btn-secondary.tactical-btn {
+  flex: 0 0 auto;
+}
+
+#view-studio .action-bar > .btn-primary,
+#view-studio .action-bar > .btn-trial,
+#view-studio .action-bar > .btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 var(--sp-4);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  transition:
+    filter var(--dur) var(--ease-out),
+    background var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out);
+}
+
+/* 主执行键：黄底、切角、图标块 */
+#view-studio .btn-primary.tactical-btn {
+  flex: 1 1 220px;
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  color: var(--accent-fg);
+  font-weight: 700;
+}
+
+#view-studio .btn-primary.tactical-btn:hover:not(:disabled) {
+  filter: brightness(var(--hover-lift));
+}
+
+#view-studio .btn-primary.tactical-btn:active:not(:disabled) {
+  filter: brightness(.92);
+}
+
+#view-studio .btn-primary.tactical-btn:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+#view-studio .btn-icon-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  background: rgba(0, 0, 0, .12);
+  border-radius: 2px;
+}
+
+#view-studio .btn-text-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  line-height: 1.15;
+  min-width: 0;
+}
+
+#view-studio .btn-main-text {
+  font-size: var(--fs-base);
+  font-weight: 700;
+  letter-spacing: var(--track-2);
+  white-space: nowrap;
+}
+
+#view-studio .btn-sub-text {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--track-2);
+  opacity: .6;
+  white-space: nowrap;
+}
+
+/* 试用键：只描边 */
+#view-studio .btn-trial {
+  flex: 0 1 auto;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  color: var(--t2);
+}
+
+#view-studio .btn-trial:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  color: var(--accent-ink);
+  filter: none;
+}
+
+#view-studio .btn-trial:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+/* 重置键：更轻 */
+#view-studio .btn-secondary.tactical-btn {
+  flex: 0 0 auto;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--t3);
+  font-size: var(--fs-sm);
+}
+
+#view-studio .btn-secondary.tactical-btn:hover {
+  border-color: var(--line-hi);
+  color: var(--t1);
+}
+
+#view-studio .btn-icon-symbol {
+  font-family: var(--font-mono);
+  font-size: var(--fs-md);
+  line-height: 1;
+}
+
+/* 试用状态条 */
+#view-studio .trial-status-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  background: var(--warn-soft);
+  border-left: 2px solid var(--warn);
+  color: var(--notice-warn-fg);
+  font-size: var(--fs-xs);
+}
+
+#view-studio .trial-status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#view-studio .status-led {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+  background: var(--t5);
+}
+
+#view-studio .status-led.led-amber {
+  background: var(--warn);
+  box-shadow: 0 0 8px var(--warn-soft);
+}
+
+/* 鸣谢 */
+#view-studio .trial-credit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--t5);
+  font-size: 10px;
+  letter-spacing: var(--track-1);
+}
+
+#view-studio .credit-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 14px;
+  padding: 0 4px;
+  background: var(--surface-2);
+  border-radius: 2px;
+  color: var(--t4);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: var(--track-1);
+}
+
+/* ── 12. 响应式 ────────────────────────────────────────────────────── */
+
+/* 中列放不下时（<1440）收成两列：左列（提示词 · 画风槽位 · 启动）在左，中列（配置 · 用量）堆到它下面，
+ * 右列（监视器）独占右栏并保持吸顶。 */
+@media (max-width: 1440px) {
+  #view-studio .app-main {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    grid-template-areas:
+      "left right"
+      "mid  right";
+  }
+
+  #view-studio .result-section {
+    position: sticky;
+  }
+
+  /* 两列时左列不再是「整屏长的配置列」，吸底的启动条会盖住画风槽位表的下半截，
+     所以这档开始改回普通流式定位（页面滚到底就能看到它）。 */
+  #view-studio .action-bar-container {
+    position: static;
+  }
+}
+
+@media (max-width: 1100px) {
+  #view-studio .app-main {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "right"
+      "left"
+      "mid";
+  }
+
+  #view-studio .result-section {
+    position: static;
+  }
+
+  #view-studio .studio-app {
+    padding: 0 var(--sp-3) var(--sp-8);
+  }
+
+  #view-studio .app-header {
+    margin: 0 calc(var(--sp-3) * -1);
+    padding: 0 var(--sp-3);
+  }
+}
+
+@media (max-width: 720px) {
+  #view-studio .grid-2,
+  #view-studio .cols-2,
+  #view-studio .cols-4 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #view-studio .format-toggle-group {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #view-studio .header-subtitle,
+  #view-studio .header-tag {
+    display: none;
+  }
+
+  #view-studio .char-row {
+    grid-template-columns: minmax(0, 1fr) 64px 64px 28px;
+  }
+
+  #view-studio .action-bar-container {
+    position: static;
+  }
+
+  #view-studio .action-bar > .btn-primary.tactical-btn {
+    flex: 1 1 100%;
+  }
+}
+
+/* ── 13. 亮色 / 减弱动效 ───────────────────────────────────────────── */
+
+html[data-theme="light"] #view-studio .contour-tex {
+  opacity: .18;
+  filter: invert(1);
+}
+
+html[data-theme="light"] #view-studio .app-header {
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #view-studio .card {
+    animation: none !important;
+  }
+
+  #view-studio .bg-halo-accent {
+    animation: none !important;
+  }
+}
+
+/* ── 14. 图片放大遮罩（灯箱）─────────────────────────────────────────── */
+
+/* AUD-53：下面 .lightbox / .lightbox img 两条规则**原样迁自死文件**
+   studio/app.css:1400-1423。那份 app.css 从未被任何页面加载，所以在此之前
+   点结果图「放大」什么都不发生——元素以默认 display:block 插进 body。
+   逐条照搬，未做任何重新设计。
+
+   注意：--acrylic-blur / --radius-md / --edge-signal 与 ef-fade-in 只在
+   那份死文件里定义过（值取自 app.css:70/51/10/1307），活页面的 zmd 令牌层
+   没有它们；这里按原值补齐，让照搬过来的规则照原样生效。 */
+.lightbox {
+  --acrylic-blur: blur(14px);
+  --radius-md: 14px;
+  --edge-signal: #fff500;
+  position: fixed;
+  inset: 0;
+  background: rgba(16, 17, 16, 0.82);
+  backdrop-filter: var(--acrylic-blur);
+  -webkit-backdrop-filter: var(--acrylic-blur);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+  cursor: zoom-out;
+  animation: ef-fade-in 0.15s ease-out;
+  padding: 20px;
+}
+
+.lightbox img {
+  max-width: 92vw;
+  max-height: 92vh;
+  object-fit: contain;
+  border-radius: var(--radius-md);
+  border: 2px solid var(--edge-signal);
+  box-shadow: 0 8px 48px rgba(0, 0, 0, 0.6);
+}
+
+@keyframes ef-fade-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* AUD-29：遮罩打开时焦点落在关闭按钮上，所以它必须是一个真实可见的按钮。
+   配色沿用遮罩自身的战术风格，尺寸与 .result-item-action 同档。 */
+.lightbox-close {
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  background: rgba(6, 6, 6, .72);
+  border: 1px solid var(--line-hi);
+  border-radius: var(--r-sm);
+  color: var(--t2);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.lightbox-close:hover {
+  color: var(--accent-ink);
+  border-color: var(--accent-line);
+}

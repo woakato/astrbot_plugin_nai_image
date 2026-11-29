@@ -1,0 +1,468 @@
+/* ============================================================================
+ * zmd/tokens.css — ENDFIELD INDUSTRIAL SYSTEM · 令牌层
+ *
+ * 这是全站唯一的令牌真源：console 外壳、相册、生图台、配置页、独立相册页
+ * 全部只从这里取值，业务 CSS 里不允许出现裸色值/裸时长。
+ *
+ * 设计约束（来自 docs/WebUI-设计规范.md + 本项目 ZMD 规范）：
+ *   · 全站只有一个强调色 #FFFA00，黄色只做「点」不做「面」，全屏面积 < 2%
+ *   · 三层明度分层（#191919 内容 / #141414 面板 / #1F1F1F 卡片），不靠投影分层
+ *   · 圆角只有 2 / 4 / 6px；无方向性投影（阴影偏移恒为 0 0）
+ *   · 动效只碰 opacity / transform / filter / clip-path，时长与缓动统一在这里
+ *   · 纹理不透明度 <= 8%
+ *   · 暗色为默认，亮色是「工程图纸」而非反色
+ * ========================================================================== */
+
+/* ── 字体：只引三族，woff2 优先 ────────────────────────────────────────── */
+
+@font-face {
+  font-family: "HarmonyOSSC";
+  src: url("../album/assets/fonts/HarmonyOSSC-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "HarmonyOSSC";
+  src: url("../album/assets/fonts/HarmonyOSSC-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "HarmonyOSSC";
+  src: url("../album/assets/fonts/HarmonyOSSC-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Gilroy";
+  src: url("../album/assets/fonts/Gilroy-Light.woff2") format("woff2");
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Gilroy";
+  src: url("../album/assets/fonts/Gilroy-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Gilroy";
+  src: url("../album/assets/fonts/Gilroy-ExtraBold.woff2") format("woff2");
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Novecento";
+  src: url("../album/assets/fonts/Novecento-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Novecento";
+  src: url("../album/assets/fonts/Novecento-DemiBold.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Novecento";
+  src: url("../album/assets/fonts/Novecento-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ============================================================================
+ * 1. 暗色（默认）—— 工业终端
+ * ========================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* ── 明度分层 ─────────────────────────────────────────────────────── */
+  --bg: #191919;          /* 主工作区 */
+  --bg-deep: #111111;     /* 更深层（画布底） */
+  --bg-raised: #1b1b1b;   /* 浮起一档的工作区 */
+  --panel: #141414;       /* 顶栏 / 侧栏 / 外围 */
+  --card: #1F1F1F;        /* 卡片 / 容器 */
+  --input: #101010;       /* 输入框与下沉区 */
+  --void: #0A0A0A;        /* 最深处（媒体画框外的井） */
+
+  /* ── 线：工业割线体系 ─────────────────────────────────────────────── */
+  --line: #35373C;        /* 主分隔（1px） */
+  --line-hi: #424242;     /* hover 边线 */
+  --line-dim: #242424;    /* 弱分隔 */
+  --line-dash: #2B2D31;   /* 虚线 / 刻度 */
+  --line-lit: #4A4C52;    /* 通电/高亮边线 */
+  --hair: 1px;            /* 细线基准 */
+  --hair-strong: 1.5px;   /* 结构线 */
+
+  /* ── 文字阶（对比度见 docs/zmd-design-system.md） ──────────────────── */
+  --t1: #FFFFFF;          /* 标题 / 关键数值        17.58:1 */
+  --t2: #D9D9D9;          /* 正文                  12.46:1 */
+  --t3: #999999;          /* 次要说明               6.17:1 */
+  --t4: #888888;          /* 弱化信息               4.96:1 */
+  --t5: #666666;          /* 仅大字/装饰            3.06:1 */
+
+  /* ── 强调：全站唯一彩色 ───────────────────────────────────────────── */
+  --accent: #FFFA00;
+  --accent-fg: #191919;
+  --accent-solid: #FFFA00;   /* 细线 / 竖条 / 定位帧 */
+  --accent-ink: #FFFA00;     /* 暗底上的强调文字 */
+  --accent-soft: rgba(255, 250, 0, .10);
+  --accent-line: rgba(255, 250, 0, .32);
+  --accent-glow: rgba(255, 250, 0, .16);
+  --accent-haze: rgba(255, 250, 0, .05);
+
+  /* ── 状态色：低饱和、只承担语义 ───────────────────────────────────── */
+  --ok: #00FFA2;
+  --ok-soft: rgba(0, 255, 162, .12);
+  --warn: #FFB000;
+  --warn-soft: rgba(255, 176, 0, .12);
+  --err: #FF4D4D;
+  --err-soft: rgba(255, 77, 77, .12);
+  --sensitive: #FF1AAC;   /* 仅敏感内容语义，不作第二强调色 */
+
+  /* ── 语义面 ───────────────────────────────────────────────────────── */
+  --hover-bg: #1A1A1A;
+  --selected-bg: #1D1D1D;
+  --popover: #1B1B1B;
+  --surface-1: #1C1C1C;
+  --surface-2: #232323;
+  --surface-3: #2A2A2A;
+  --track: #262626;
+  --scroll-thumb: #2E3034;
+  --scroll-thumb-hi: #3C3F44;
+  --skeleton-bg: #1A1A1A;
+  --skeleton-sweep: rgba(255, 255, 255, .05);
+  --mask: rgba(0, 0, 0, .72);
+  --mask-soft: rgba(0, 0, 0, .62);
+
+  --focus: #FFFA00;
+  --hover-lift: 1.08;
+  --elevate: 0 0 0 1px rgba(0, 0, 0, .5), 0 0 32px rgba(0, 0, 0, .6);
+  --elevate-soft: 0 0 0 1px rgba(0, 0, 0, .4), 0 0 18px rgba(0, 0, 0, .45);
+
+  /* ── 媒体画框 / 查看器（看图场景固定深色，不随主题） ───────────────── */
+  --media-bg: #0C0C0C;
+  --media-frame: #101010;
+  --media-line: #2A2C30;
+  --media-line-hi: #424242;
+  --media-hover: #212121;
+  --media-selected: #22221C;
+  --media-fg: rgba(255, 255, 255, .82);
+  --media-fg-dim: rgba(255, 255, 255, .52);
+  --media-chip: rgba(6, 6, 6, .72);
+  --media-veil: rgba(6, 6, 6, .88);
+  --media-meta-bg: rgba(6, 6, 6, .9);
+  /* 卡片操作条底色：深色主题是压在图片上的黑渐变，浅色主题必须翻白 */
+  --media-action-veil: rgba(6, 6, 6, .94);
+  --media-act-bg: rgba(20, 20, 20, .82);
+  --media-act-bg-hover: rgba(30, 30, 26, .9);
+  /* 生图台背景网格线（浅色主题下必须换成深色低透明度，否则白线叠白底等于没有） */
+  --grid-line: rgba(255, 255, 255, .02);
+  --stage-bg: #0A0A0A;
+  --stage-panel: #141414;
+  --stage-line: #2A2A2A;
+  --stage-line-dim: #242424;
+  --fail-fg: #4F4444;
+  --fail-line: #241C1C;
+
+  /* 提示条文字：状态色的低饱和变体，避免刺眼 */
+  --notice-warn-fg: #D9C49A;
+  --notice-err-fg: #E8B0B0;
+  --notice-ok-fg: #A9D9C8;
+
+  /* ── 尺度：外壳 ───────────────────────────────────────────────────── */
+  --topbar: 62px;
+  /* 间距节奏：页面左右留白 / 区块间距。改这两处即可整体收放，业务层不要再写死像素 */
+  --page-pad: 28px;
+  --block-gap: 28px;
+  --statusbar: 28px;
+  --sidebar: 240px;
+  --sidebar-collapsed: 56px;
+  --inspector: 320px;
+  --content-max: 1440px;
+  --page-head: 68px;
+  --toolbar: 48px;
+  --rail-w: var(--sidebar);
+  --ins-w: var(--inspector);
+
+  /* ── 间距：4 的倍数 ───────────────────────────────────────────────── */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-7: 32px;
+  --sp-8: 40px;
+  --sp-9: 48px;
+  --sp-10: 64px;
+
+  /* ── 字体族 ───────────────────────────────────────────────────────── */
+  --font-ui: "HarmonyOSSC", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  --font-latin: "Gilroy", "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Novecento", "Gilroy", "HarmonyOSSC", sans-serif;
+  --font-mono: "Cascadia Mono", "SF Mono", "Consolas", "JetBrains Mono", ui-monospace, monospace;
+
+  /* ── 字号阶梯 ─────────────────────────────────────────────────────── */
+  --fs-xxs: 10px;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-base: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+  --fs-2xl: 24px;
+  --fs-3xl: 32px;
+  --fs-4xl: 44px;
+
+  /* ── 字距 ─────────────────────────────────────────────────────────── */
+  --track-1: .02em;
+  --track-2: .06em;
+  --track-3: .08em;
+  --track-4: .16em;
+  --track-5: .28em;
+
+  /* ── 字重 ─────────────────────────────────────────────────────────── */
+  --fw-body: 400;
+  --fw-medium: 500;
+  --fw-bold: 700;
+
+  /* ── 形状：只有 2 / 4 / 6 ─────────────────────────────────────────── */
+  --r-sm: 2px;
+  --r: 4px;
+  --r-lg: 6px;
+  --r-pill: 999px;      /* 仅用于状态灯圆点，不进卡片/按钮 */
+
+  /* ── 工业切角尺寸（clip-path 用） ─────────────────────────────────── */
+  --cut-xs: 4px;
+  --cut-sm: 7px;
+  --cut: 12px;
+  --cut-lg: 18px;
+
+  /* ── 动效：时长 / 缓动 ────────────────────────────────────────────── */
+  --dur-instant: .06s;
+  --dur-1: .12s;
+  --dur: .2s;
+  --dur-2: .3s;
+  --dur-3: .48s;
+  --dur-4: .72s;
+  --dur-5: 1.1s;
+  --dur-slow: 2.4s;
+  --dur-ambient: 14s;
+
+  --ease: cubic-bezier(1, 0, .7, 1);            /* 终末地官方手感：快出慢入 */
+  --ease-out: cubic-bezier(.16, 1, .3, 1);      /* 进场：强减速 */
+  --ease-in: cubic-bezier(.7, 0, .84, 0);       /* 退场：强加速 */
+  --ease-in-out: cubic-bezier(.65, 0, .35, 1);
+  --ease-mech: cubic-bezier(.2, .9, .1, 1);     /* 机械展开：先顿后展 */
+  --ease-snap: cubic-bezier(.36, 0, .06, 1);    /* 精密吸附 */
+
+  /* ── 层级 ─────────────────────────────────────────────────────────── */
+  --z-bg: 0;
+  --z-content: 1;
+  --z-sticky: 20;
+  --z-sidebar: 30;
+  --z-inspector: 35;
+  --z-status: 45;
+  --z-overlay: 60;
+  --z-modal: 80;
+  --z-toast: 100;
+  --z-boot: 120;
+
+  /* ── 纹理不透明度（全部 <= 8%） ───────────────────────────────────── */
+  --tex-contour: .042;
+  --tex-grid: .05;
+  --tex-filter: none;
+  /* contour.webp 原始 256×256，512 是它的 2× 放大上限（再大就开始糊） */
+  --tex-contour-size: 512px;
+  --tex-grid-size: 48px;
+
+  /* ── HUD 图形语言参数 ─────────────────────────────────────────────── */
+  --hud-line: 1px;
+  --hud-line-strong: 2px;
+  --hud-tick: 6px;          /* 刻度短边 */
+  --hud-tick-long: 14px;    /* 刻度长边 */
+  --hud-corner: 10px;       /* 角标臂长 */
+  --hud-gap: 6px;           /* 角标内缩 */
+  --hud-scan-h: 1px;        /* 扫描线 */
+  --hud-dot: 6px;           /* 状态灯 */
+  --hud-badge-h: 20px;
+  --hud-strip-h: 2px;       /* 侧栏选中竖条 */
+  --hud-grid-cell: 48px;
+
+  /* ── 行高与密度 ───────────────────────────────────────────────────── */
+  --row-h: 44px;
+  --row-h-compact: 32px;
+  --ctrl-h: 36px;
+  --ctrl-h-sm: 28px;
+  --field-gap: 10px;
+
+  /* ── 视差 / 环境 ──────────────────────────────────────────────────── */
+  --bg-shift: 0px;
+  --ambient-opacity: 1;
+}
+
+/* 用户系统偏好减弱动效：把时长压到近零，各组件另有精确处理 */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-instant: .01ms;
+    --dur-1: .01ms;
+    --dur: .01ms;
+    --dur-2: .01ms;
+    --dur-3: .01ms;
+    --dur-4: .01ms;
+    --dur-5: .01ms;
+    --dur-slow: .01ms;
+    --dur-ambient: .01ms;
+    --ambient-opacity: 0;
+  }
+}
+
+/* ============================================================================
+ * 2. 亮色主题：纸白工程图纸
+ *    不是把黑翻白，而是换一种介质：本白纸面 + 墨线 + 标记笔黄。
+ *    黄线在白底上看不见，所以强调改为墨色，黄只保留「标记笔」语义。
+ * ========================================================================== */
+
+html[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #EFEEE8;
+  --bg-deep: #E5E3DB;
+  --bg-raised: #F4F3ED;
+  --panel: #E6E5DF;
+  --card: #FFFFFF;
+  --input: #FFFFFF;
+  --void: #D9D7CF;
+
+  --line: #D2CFC5;
+  --line-hi: #B8B4A8;
+  --line-dim: #E2E0D8;
+  --line-dash: #DAD7CD;
+  --line-lit: #9C9788;
+
+  --t1: #14140F;
+  --t2: #33322B;
+  --t3: #5F5C55;
+  --t4: #6A675E;
+  --t5: #9A968A;
+
+  --accent: #FFFA00;
+  --accent-fg: #1A1A10;
+  --accent-solid: #191919;
+  --accent-ink: #6E5E00;
+  --accent-soft: rgba(255, 250, 0, .22);
+  --accent-line: rgba(140, 126, 0, .45);
+  --accent-glow: rgba(255, 250, 0, .38);
+  --accent-haze: rgba(255, 250, 0, .10);
+
+  --ok: #087F5B;
+  --ok-soft: rgba(8, 127, 91, .10);
+  --warn: #96600A;
+  --warn-soft: rgba(150, 96, 10, .10);
+  --err: #B4362E;
+  --err-soft: rgba(180, 54, 46, .10);
+  --sensitive: #B0185B;
+
+  --hover-bg: #E6E4DC;
+  --selected-bg: #EAE8DF;
+  --popover: #FFFFFF;
+  --surface-1: #F4F3ED;
+  --surface-2: #E9E7DF;
+  --surface-3: #DFDCD2;
+  --track: #DCDAD1;
+  --scroll-thumb: #C7C4B9;
+  --scroll-thumb-hi: #A6A293;
+  --skeleton-bg: #E7E5DD;
+  --skeleton-sweep: rgba(20, 20, 15, .055);
+  --mask: rgba(28, 26, 20, .40);
+  --mask-soft: rgba(28, 26, 20, .30);
+
+  --focus: #17170F;
+  --hover-lift: .955;
+  --elevate: 0 0 0 1px rgba(60, 55, 40, .10), 0 0 28px rgba(60, 55, 40, .12);
+  --elevate-soft: 0 0 0 1px rgba(60, 55, 40, .08), 0 0 14px rgba(60, 55, 40, .10);
+
+  --tex-contour: .038;
+  --tex-points: .032;
+  --tex-grid: .05;
+  --tex-filter: invert(1);
+  --grid-line: rgba(20, 20, 15, .045);
+
+  /* 相册卡片：深色主题下是"黑色画框"，浅色主题下必须整体翻成浅色，
+     否则整页只剩卡片是黑的（实测浅色下 .media-card computed = rgb(16,16,16)）。 */
+  --media-bg: #E9E7DF;
+  --media-frame: #FFFFFF;
+  --media-line: #D2CFC5;
+  --media-line-hi: #B8B4A8;
+  --media-hover: #F4F3ED;
+  --media-selected: #EAE8DF;
+  --media-fg: rgba(20, 20, 15, .82);
+  --media-fg-dim: rgba(20, 20, 15, .52);
+  --media-chip: rgba(255, 255, 255, .86);
+  --media-veil: rgba(255, 255, 255, .92);
+  --media-meta-bg: rgba(250, 250, 247, .94);
+  --media-action-veil: rgba(255, 255, 255, .95);
+  --media-act-bg: rgba(255, 255, 255, .94);
+  --media-act-bg-hover: rgba(240, 238, 230, .96);
+  /* 失败占位：浅色下斜纹要比深色主题淡得多，否则一张白卡上糊一层深纹 */
+  --fail-line: #C9C4B8;
+  --fail-fg: #6A675E;
+
+  --notice-warn-fg: #7A5210;
+  --notice-err-fg: #A02E28;
+  --notice-ok-fg: #156B4F;
+}
+
+/* ============================================================================
+ * 3. 密度档（相册可切 S / M / L，写 data-density 到 <html> 或 .app 上）
+ * ========================================================================== */
+
+[data-density="compact"] {
+  --row-h: 34px;
+  --ctrl-h: 30px;
+  --fs-base: 12px;
+  --fs-md: 13px;
+  --tex-grid-size: 36px;
+  --page-head: 56px;
+  --toolbar: 40px;
+}
+
+[data-density="roomy"] {
+  --row-h: 52px;
+  --ctrl-h: 40px;
+  --fs-base: 14px;
+  --fs-md: 15px;
+  --tex-grid-size: 56px;
+  --page-head: 76px;
+  --toolbar: 54px;
+}
+
+/* ============================================================================
+ * 4. 安全区与平台微调
+ * ========================================================================== */
+
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+}

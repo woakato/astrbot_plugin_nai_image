@@ -1,0 +1,335 @@
+{
+  "assets_root": "views/gallery/assets",
+  "source_root": "D:/endfield-assets/前端设计包/assets",
+  "totals": {
+    "bytes": 1733419,
+    "font": 718804,
+    "icon": 12892,
+    "texture": 1001723
+  },
+  "files": [
+    {
+      "file": "fonts/Gilroy-ExtraBold.woff2",
+      "kind": "font",
+      "purpose": "拉丁超粗体，巨型 KPI 数字",
+      "type": "font/woff2",
+      "bytes": 12420,
+      "source": "fonts/Gilroy-ExtraBold.woff2"
+    },
+    {
+      "file": "fonts/Gilroy-Light.woff2",
+      "kind": "font",
+      "purpose": "拉丁细体，大号数字与轻量标题",
+      "type": "font/woff2",
+      "bytes": 7976,
+      "source": "fonts/Gilroy-Light.woff2"
+    },
+    {
+      "file": "fonts/Gilroy-Medium.woff2",
+      "kind": "font",
+      "purpose": "拉丁常规体，数字与英文正文",
+      "type": "font/woff2",
+      "bytes": 7728,
+      "source": "fonts/Gilroy-Medium.woff2"
+    },
+    {
+      "file": "fonts/HarmonyOSSC-Bold.woff2",
+      "kind": "font",
+      "purpose": "中文标题体（HarmonyOS Sans SC Bold）",
+      "type": "font/woff2",
+      "bytes": 216332,
+      "source": "fonts/HarmonyOS_Sans_SC_Bold.woff2"
+    },
+    {
+      "file": "fonts/HarmonyOSSC-Medium.woff2",
+      "kind": "font",
+      "purpose": "中文强调体（HarmonyOS Sans SC Medium）",
+      "type": "font/woff2",
+      "bytes": 215720,
+      "source": "fonts/HarmonyOS_Sans_SC_Medium.woff2"
+    },
+    {
+      "file": "fonts/HarmonyOSSC-Regular.woff2",
+      "kind": "font",
+      "purpose": "中文正文体（HarmonyOS Sans SC Regular）",
+      "type": "font/woff2",
+      "bytes": 214260,
+      "source": "fonts/HarmonyOS_Sans_SC_Regular.woff2"
+    },
+    {
+      "file": "fonts/Novecento-Bold.woff2",
+      "kind": "font",
+      "purpose": "风格化窄体，强调标签",
+      "type": "font/woff2",
+      "bytes": 16932,
+      "source": "fonts/Novecentosanswide-Bold.woff2"
+    },
+    {
+      "file": "fonts/Novecento-DemiBold.woff2",
+      "kind": "font",
+      "purpose": "风格化窄体，区块标题",
+      "type": "font/woff2",
+      "bytes": 11356,
+      "source": "fonts/Novecentosanswide-DemiBold.woff2"
+    },
+    {
+      "file": "fonts/Novecento-Medium.woff2",
+      "kind": "font",
+      "purpose": "风格化窄体，标签与小标题",
+      "type": "font/woff2",
+      "bytes": 16080,
+      "source": "fonts/Novecentosanswide-Medium.woff2"
+    },
+    {
+      "file": "tex/body-texture.webp",
+      "kind": "texture",
+      "purpose": "页面噪点/纸纹层，叠加强化质感（带 alpha）",
+      "type": "image/webp",
+      "bytes": 76178,
+      "source": "deco/body-texture.png",
+      "width": 700,
+      "height": 700,
+      "mode": "RGBA"
+    },
+    {
+      "file": "tex/color-bar.png",
+      "kind": "texture",
+      "purpose": "色条装饰，强调色块，原样复制",
+      "type": "image/png",
+      "bytes": 381,
+      "source": "deco/color-bar.png",
+      "width": 18,
+      "height": 113,
+      "mode": "P"
+    },
+    {
+      "file": "tex/contour-lg.webp",
+      "kind": "texture",
+      "purpose": "等高线纹理低清档，小屏/移动端背景（带 alpha）",
+      "type": "image/webp",
+      "bytes": 212830,
+      "source": "icons/header-contour.png",
+      "width": 1024,
+      "height": 1024,
+      "mode": "RGBA"
+    },
+    {
+      "file": "tex/contour.webp",
+      "kind": "texture",
+      "purpose": "顶部等高线纹理，页面主视觉背景（1536² 档，预乘 alpha 重采样，q82）",
+      "type": "image/webp",
+      "bytes": 469758,
+      "source": "icons/header-contour.png",
+      "width": 1536,
+      "height": 1536,
+      "mode": "RGBA"
+    },
+    {
+      "file": "tex/corner-br.png",
+      "kind": "texture",
+      "purpose": "右下角纹理装饰，原样复制",
+      "type": "image/png",
+      "bytes": 56557,
+      "source": "backgrounds/bg-texture-bottom-right.png",
+      "width": 346,
+      "height": 124,
+      "mode": "RGBA"
+    },
+    {
+      "file": "tex/corner-tl.png",
+      "kind": "texture",
+      "purpose": "左上角纹理装饰，原样复制",
+      "type": "image/png",
+      "bytes": 33831,
+      "source": "backgrounds/bg-texture-top-left.png",
+      "width": 300,
+      "height": 204,
+      "mode": "RGBA"
+    },
+    {
+      "file": "tex/divider.webp",
+      "kind": "texture",
+      "purpose": "细分隔线（带 alpha）",
+      "type": "image/webp",
+      "bytes": 134,
+      "source": "deco/divider.png",
+      "width": 752,
+      "height": 8,
+      "mode": "RGBA"
+    },
+    {
+      "file": "tex/freq-line.png",
+      "kind": "texture",
+      "purpose": "频段装饰线，横向分隔装饰，原样复制",
+      "type": "image/png",
+      "bytes": 3375,
+      "source": "deco/frequency-line.png",
+      "width": 4108,
+      "height": 28,
+      "mode": "RGBA"
+    },
+    {
+      "file": "tex/freq-square.webp",
+      "kind": "texture",
+      "purpose": "频段方块装饰，标题旁图形（带 alpha）",
+      "type": "image/webp",
+      "bytes": 17290,
+      "source": "deco/frequency-square.png",
+      "width": 1983,
+      "height": 50,
+      "mode": "RGBA"
+    },
+    {
+      "file": "tex/grid.webp",
+      "kind": "texture",
+      "purpose": "网格底纹，内容区背景（带 alpha）",
+      "type": "image/webp",
+      "bytes": 10828,
+      "source": "icons/header-grid.png",
+      "width": 1824,
+      "height": 768,
+      "mode": "RGBA"
+    },
+    {
+      "file": "tex/lottie-contour.webp",
+      "kind": "texture",
+      "purpose": "Lottie 等高线动画底图（带 alpha）",
+      "type": "image/webp",
+      "bytes": 104214,
+      "source": "backgrounds/bg-lottie-contour-line.png",
+      "width": 1920,
+      "height": 555,
+      "mode": "RGBA"
+    },
+    {
+      "file": "tex/points.png",
+      "kind": "texture",
+      "purpose": "点阵可平铺纹理，原样无损复制",
+      "type": "image/png",
+      "bytes": 3007,
+      "source": "backgrounds/points-bg.png",
+      "width": 24,
+      "height": 24,
+      "mode": "RGBA"
+    },
+    {
+      "file": "tex/square-deco.webp",
+      "kind": "texture",
+      "purpose": "方形装饰块（带 alpha）",
+      "type": "image/webp",
+      "bytes": 1180,
+      "source": "deco/square-decoration.png",
+      "width": 765,
+      "height": 437,
+      "mode": "RGBA"
+    },
+    {
+      "file": "tex/triangles.webp",
+      "kind": "texture",
+      "purpose": "三角群纹理装饰背景（带 alpha）",
+      "type": "image/webp",
+      "bytes": 12160,
+      "source": "deco/texture-triangle.png",
+      "width": 900,
+      "height": 405,
+      "mode": "RGBA"
+    },
+    {
+      "file": "icons/close.svg",
+      "kind": "icon",
+      "purpose": "关闭图标",
+      "type": "image/svg+xml",
+      "bytes": 614,
+      "source": "icons/close.svg"
+    },
+    {
+      "file": "icons/game-divider.svg",
+      "kind": "icon",
+      "purpose": "游戏卡片分隔图形",
+      "type": "image/svg+xml",
+      "bytes": 488,
+      "source": "icons/game-divider.svg"
+    },
+    {
+      "file": "icons/header-detail.svg",
+      "kind": "icon",
+      "purpose": "页头细节装饰图形",
+      "type": "image/svg+xml",
+      "bytes": 2242,
+      "source": "icons/header-detail.svg"
+    },
+    {
+      "file": "icons/header-mark.svg",
+      "kind": "icon",
+      "purpose": "页头标记装饰",
+      "type": "image/svg+xml",
+      "bytes": 404,
+      "source": "icons/header-mark.svg"
+    },
+    {
+      "file": "icons/header-mask.svg",
+      "kind": "icon",
+      "purpose": "页头遮罩装饰",
+      "type": "image/svg+xml",
+      "bytes": 504,
+      "source": "icons/header-mask.svg"
+    },
+    {
+      "file": "icons/icon-arrow.svg",
+      "kind": "icon",
+      "purpose": "箭头图标（列表/按钮指示）",
+      "type": "image/svg+xml",
+      "bytes": 226,
+      "source": "icons/icon-arrow.svg"
+    },
+    {
+      "file": "icons/icon-checked.svg",
+      "kind": "icon",
+      "purpose": "选中勾选图标",
+      "type": "image/svg+xml",
+      "bytes": 181,
+      "source": "icons/icon-checked.svg"
+    },
+    {
+      "file": "icons/icon-clock.svg",
+      "kind": "icon",
+      "purpose": "时钟图标（时间字段）",
+      "type": "image/svg+xml",
+      "bytes": 626,
+      "source": "icons/icon-clock.svg"
+    },
+    {
+      "file": "icons/icon-loading-light.svg",
+      "kind": "icon",
+      "purpose": "加载中指示（浅色底）",
+      "type": "image/svg+xml",
+      "bytes": 3274,
+      "source": "icons/icon-loading-light.svg"
+    },
+    {
+      "file": "icons/icon-loading.svg",
+      "kind": "icon",
+      "purpose": "加载中指示（深色底）",
+      "type": "image/svg+xml",
+      "bytes": 3491,
+      "source": "icons/icon-loading.svg"
+    },
+    {
+      "file": "icons/icon-modal-close.svg",
+      "kind": "icon",
+      "purpose": "弹层关闭图标",
+      "type": "image/svg+xml",
+      "bytes": 343,
+      "source": "icons/icon-modal-close.svg"
+    },
+    {
+      "file": "icons/nav-home-divider.svg",
+      "kind": "icon",
+      "purpose": "导航首页分隔图形",
+      "type": "image/svg+xml",
+      "bytes": 499,
+      "source": "deco/nav-home-divider.svg"
+    }
+  ],
+  "skipped": []
+}

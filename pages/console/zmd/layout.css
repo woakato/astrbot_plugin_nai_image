@@ -1,0 +1,787 @@
+/* ============================================================================
+ * zmd/layout.css — 外壳布局层
+ *
+ * 适用范围：console 外壳（左栏 + 舞台 + 三视图容器）、三视图共用的顶栏骨架、
+ * 断点与折叠策略。
+ *
+ * 骨架：
+ *   .console ─┬─ .rail（240 / 56）
+ *             └─ .stage ─┬─ #view-studio
+ *                        ├─ #view-album
+ *                        └─ #view-config
+ *
+ * 说明：相册自己的 .app grid 在 album/styles/layout.css，本文件不定义它，
+ * 只用 [data-shell] 约定告诉那边「现在是嵌在 console 里还是独立打开」。
+ * ========================================================================== */
+
+/* ── 1. 外壳 ─────────────────────────────────────────────────────────── */
+
+html,
+body {
+  height: 100%;
+}
+
+.console {
+  display: grid;
+  grid-template-columns: var(--rail-w) minmax(0, 1fr);
+  grid-template-rows: 100%;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.console::before,
+.console::after {
+  z-index: 0;
+}
+
+/* ── 2. 左栏：模块导航 ──────────────────────────────────────────────── */
+
+.rail {
+  position: relative;
+  z-index: var(--z-sidebar);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--sp-3) 0 0;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+
+/* 左栏右缘的刻度尺：让边界成为「量测线」而不是普通分割线 */
+.rail::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: -1px;
+  bottom: 0;
+  width: 1px;
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    180deg,
+    var(--line-lit) 0 1px,
+    transparent 1px 12px
+  );
+  opacity: .45;
+}
+
+.rail-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 0 var(--sp-4) var(--sp-4);
+  min-width: 0;
+}
+
+.rail-mark {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-family: var(--font-display);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  letter-spacing: var(--track-2);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%);
+}
+
+/* 铭牌角标：黄块右上角切一刀，像设备标签 */
+.rail-mark::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 8px;
+  height: 8px;
+  background: var(--accent-fg);
+  clip-path: polygon(100% 0, 100% 100%, 0 0);
+  opacity: .28;
+}
+
+.rail-brand-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.rail-brand-copy b {
+  color: var(--t1);
+  font-size: var(--fs-md);
+  font-weight: 500;
+  letter-spacing: var(--track-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rail-brand-copy span {
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  letter-spacing: var(--track-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 分隔：品牌区与导航之间一道带刻度的短线 */
+.rail-brand + .rail-nav {
+  border-top: 1px solid var(--line-dim);
+  padding-top: var(--sp-3);
+}
+
+.rail-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 var(--sp-2);
+  scrollbar-width: none;
+}
+
+.rail-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.rail-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  height: 42px;
+  padding: 0 var(--sp-2);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  color: var(--t3);
+  font-size: var(--fs-md);
+  letter-spacing: var(--track-1);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out),
+    color var(--dur) var(--ease-out);
+}
+
+/* 选中指示：左侧 2px 黄竖条，从 0 长到 18px */
+.rail-item::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 2px;
+  height: 0;
+  background: var(--accent-solid);
+  transform: translateY(-50%);
+  transition: height var(--dur-2) var(--ease-mech);
+  pointer-events: none;
+}
+
+.rail-item:hover {
+  background: var(--hover-bg);
+  color: var(--t1);
+}
+
+.rail-item.is-active {
+  background: var(--selected-bg);
+  border-color: var(--line-dim);
+  color: var(--t1);
+}
+
+.rail-item.is-active::before {
+  height: 18px;
+}
+
+/* 选中项右侧定位十字：只在激活时出现 */
+.rail-item.is-active::after {
+  content: "";
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  transform: translateY(-50%);
+  background-image:
+    linear-gradient(var(--accent-solid), var(--accent-solid)),
+    linear-gradient(var(--accent-solid), var(--accent-solid));
+  background-size: 7px 1px, 1px 7px;
+  background-position: center;
+  background-repeat: no-repeat;
+  opacity: .8;
+}
+
+.rail-item:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -1px;
+}
+
+.rail-icon {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  color: var(--t4);
+  transition: color var(--dur) var(--ease-out);
+}
+
+.rail-item:hover .rail-icon,
+.rail-item.is-active .rail-icon {
+  color: var(--accent-ink);
+}
+
+.rail-icon svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.7;
+}
+
+.rail-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 导航项副标题（模块代号） */
+.rail-item[data-view-button]::marker {
+  content: none;
+}
+
+/* ── 相册子导航 ─────────────────────────────────────────────────────
+ * 相册自带的 aside.sidebar 在 console 模式下被隐藏（zmd-album.css 的
+ * [data-shell="console"] > .sidebar），「收藏 / 敏感内容 / 数据源 / 回收站」
+ * 因此在控制台里没有入口。这一段把它们复刻到左栏，只在相册视图展开。 */
+.rail-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--line-dim);
+  min-width: 0;
+}
+
+.rail-sub[hidden] {
+  display: none;
+}
+
+.rail-sub-head {
+  padding: 0 var(--sp-2) var(--sp-2);
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  letter-spacing: var(--track-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rail-sub-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  height: 30px;
+  padding: 0 var(--sp-2) 0 var(--sp-3);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  color: var(--t4);
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out),
+    color var(--dur) var(--ease-out);
+}
+
+.rail-sub-item:hover {
+  background: var(--hover-bg);
+  color: var(--t1);
+}
+
+/* 「敏感内容」入口在隐藏敏感模式下由脚本置 hidden */
+.rail-sub-item[hidden] {
+  display: none;
+}
+
+/* 选中态：路由项用 aria-current，快捷筛选项用 .is-on（与相册侧栏一致） */
+.rail-sub-item[aria-current="page"],
+.rail-sub-item.is-on {
+  background: var(--selected-bg);
+  border-color: var(--line-dim);
+  color: var(--t1);
+}
+
+.rail-sub-item[aria-current="page"]::before,
+.rail-sub-item.is-on::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 2px;
+  height: 14px;
+  background: var(--accent-solid);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.rail-sub-item:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -1px;
+}
+
+.rail-sub-item .ico-slot {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  color: var(--t5);
+}
+
+.rail-sub-item .ico-slot svg {
+  width: 14px;
+  height: 14px;
+}
+
+.rail-sub-item[aria-current="page"] .ico-slot,
+.rail-sub-item.is-on .ico-slot {
+  color: var(--accent-ink);
+}
+
+.rail-sub-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-sub-count {
+  flex: 0 0 auto;
+  min-width: 22px;
+  padding: 0 5px;
+  border-radius: var(--r-sm);
+  background: var(--surface-3);
+  color: var(--t4);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.rail-foot {
+  margin-top: auto;
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+  border-top: 1px solid var(--line-dim);
+  min-width: 0;
+}
+
+/* 左栏底部的主题切换入口（与独立相册页共用 setTheme） */
+.rail-theme-btn {
+  width: 100%;
+  justify-content: flex-start;
+  margin-bottom: var(--sp-3);
+}
+
+.rail-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--t4);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  letter-spacing: var(--track-2);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.rail-status .dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+  background: var(--warn);
+  transition: background var(--dur) var(--ease-out);
+}
+
+.rail-status[data-state="ready"] .dot,
+.rail-status[data-state="idle"] .dot {
+  background: var(--ok);
+}
+
+.rail-status[data-state="error"] .dot {
+  background: var(--err);
+}
+
+.rail-status-text,
+#rail-status-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── 3. 舞台与视图容器 ──────────────────────────────────────────────── */
+
+.stage {
+  position: relative;
+  z-index: var(--z-content);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+  /* 内容区顶部一道极淡的扫描带，暗示「系统在运行」 */
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, .014), transparent 120px);
+}
+
+.view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  /* 入场：轻微上浮 + 消隐；用 animation 而非 transition，退出时不闪 */
+  animation: zmd-view-in var(--dur-3) var(--ease-out) both;
+}
+
+.view[hidden] {
+  display: none;
+}
+
+/* 视图切换时给「上一次激活」的视图加个短暂标记，供 JS 驱动退场（可选） */
+.view.is-leaving {
+  animation: zmd-view-out var(--dur-2) var(--ease-in) both;
+}
+
+/* 每个视图内部的第一层滚动容器 */
+.view > .view-scroll,
+.view > .app,
+.view > .cfg-body {
+  min-height: 0;
+}
+
+/* ── 4. 三视图共用顶栏骨架 ───────────────────────────────────────────
+ * .topbar（相册）、.app-header（生图台）、.cfg-topbar（配置）三者共用视觉：
+ * 52px、--panel 底、底部 1px、顶部 1px 高光、左右 16px。
+ * ------------------------------------------------------------------ */
+
+.topbar,
+.app-header,
+.cfg-topbar {
+  position: relative;
+  z-index: var(--z-sticky);
+  min-height: var(--topbar);
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.topbar::after,
+.app-header::after,
+.cfg-topbar::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--line-lit) 18%, var(--line-lit) 82%, transparent);
+  opacity: .35;
+  pointer-events: none;
+}
+
+/* 顶栏上的扫描线：视图切换/扫描时由 JS 加 .is-on */
+.scanline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 1px;
+  z-index: 4;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--accent-line) 20%, var(--accent-line) 80%, transparent);
+  opacity: 0;
+}
+
+.scanline.is-on {
+  animation: zmd-scan-once var(--dur-4) var(--ease-out) infinite;
+}
+
+/* ── 5. 响应式断点 ──────────────────────────────────────────────────── */
+
+/* >= 1440：完整三栏（相册检查器常驻） */
+@media (min-width: 1440px) {
+  :root {
+    --rail-w: var(--sidebar);
+  }
+}
+
+/* 1024 ~ 1439：左栏保持 240，相册检查器改为可折叠 */
+@media (max-width: 1439px) {
+  .rail-brand-copy span {
+    display: none;
+  }
+}
+
+/* 860 ~ 1023：左栏收成 56px 图标条 */
+@media (max-width: 1023px) {
+  :root {
+    --rail-w: var(--sidebar-collapsed);
+  }
+
+  .rail {
+    padding-top: var(--sp-2);
+  }
+
+  .rail-brand {
+    justify-content: center;
+    padding: 0 0 var(--sp-3);
+  }
+
+  .rail-brand-copy {
+    display: none;
+  }
+
+  .rail-mark {
+    width: 32px;
+    height: 32px;
+    flex-basis: 32px;
+    font-size: var(--fs-xs);
+  }
+
+  .rail-nav {
+    padding: 0 6px;
+    align-items: stretch;
+  }
+
+  .rail-item {
+    justify-content: center;
+    height: 40px;
+    padding: 0;
+  }
+
+  .rail-label {
+    display: none;
+  }
+
+  .rail-item.is-active::after {
+    display: none;
+  }
+
+  .rail-foot {
+    padding: var(--sp-2) 6px var(--sp-3);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--sp-2);
+    justify-content: center;
+  }
+
+  /* 图标栏宽度不够放文字，只留图标 */
+  .rail-theme-btn {
+    width: 40px;
+    padding: 0;
+    margin-bottom: 0;
+    justify-content: center;
+  }
+
+  .rail-theme-btn .label {
+    display: none;
+  }
+
+  .rail-status {
+    justify-content: center;
+  }
+
+  #rail-status-text {
+    display: none;
+  }
+
+  /* 图标栏：相册子导航只留图标（文字放不下） */
+  .rail-sub {
+    margin-top: var(--sp-2);
+    padding-top: var(--sp-2);
+  }
+
+  .rail-sub-head {
+    display: none;
+  }
+
+  .rail-sub-item {
+    justify-content: center;
+    height: 34px;
+    padding: 0;
+  }
+
+  .rail-sub-label,
+  .rail-sub-count {
+    display: none;
+  }
+
+  .rail-sub-item .ico-slot {
+    width: 16px;
+    height: 16px;
+    flex-basis: 16px;
+  }
+
+  .rail-sub-item .ico-slot svg {
+    width: 16px;
+    height: 16px;
+  }
+}
+
+/* < 768：左栏转底部抽屉式导航（横排图标 + 文字） */
+@media (max-width: 767px) {
+  .console {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  .rail {
+    order: 2;
+    flex-direction: row;
+    align-items: stretch;
+    padding: 0;
+    border-right: 0;
+    border-top: 1px solid var(--line);
+    padding-bottom: var(--safe-bottom);
+  }
+
+  .rail::after {
+    display: none;
+  }
+
+  .rail-brand {
+    display: none;
+  }
+
+  /* 底部导航里保留主题切换入口：只留按钮，连接状态文案在这个宽度下没意义 */
+  .rail-foot {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    margin-top: 0;
+    padding: 0 4px;
+    border-top: 0;
+  }
+
+  .rail-foot .rail-status {
+    display: none;
+  }
+
+  .rail-theme-btn {
+    width: 48px;
+    height: 44px;
+    padding: 0;
+    margin: 0;
+    justify-content: center;
+  }
+
+  .rail-theme-btn .label {
+    display: none;
+  }
+
+  .rail-nav {
+    flex-direction: row;
+    justify-content: space-around;
+    width: auto;
+    flex: 1 1 auto;
+    padding: 4px;
+    gap: 4px;
+    overflow: visible;
+  }
+
+  .rail-item {
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    height: 48px;
+    padding: 0 4px;
+    flex: 1 1 0;
+  }
+
+  .rail-label {
+    display: block;
+    font-size: var(--fs-xxs);
+    letter-spacing: 0;
+  }
+
+  .rail-item::before {
+    left: 50%;
+    top: 0;
+    width: 0;
+    height: 2px;
+    transform: translateX(-50%);
+  }
+
+  .rail-item.is-active::before {
+    width: 18px;
+    height: 2px;
+  }
+
+  .rail-item.is-active::after {
+    display: none;
+  }
+
+  /* 底部横排导航只有 4 格，塞不下 5 个二级项：相册视图仍可用工具栏 chips
+     筛「收藏 / 敏感」，数据源与回收站留给 ≥768 的宽度。 */
+  .rail-sub {
+    display: none;
+  }
+
+  .stage {
+    order: 1;
+    min-height: 0;
+  }
+
+  .view {
+    /* 移动端不做绝对定位叠加，避免 iOS 地址栏收缩时的跳动 */
+    position: absolute;
+  }
+}
+
+/* 极窄：顶栏内部元素允许换行 */
+@media (max-width: 560px) {
+  .topbar,
+  .app-header,
+  .cfg-topbar {
+    flex-wrap: wrap;
+    min-height: 0;
+    padding-top: var(--sp-2);
+    padding-bottom: var(--sp-2);
+  }
+}
+
+/* ── 6. 减弱动效 ────────────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .view {
+    animation: none !important;
+  }
+
+  .scanline.is-on {
+    animation: none !important;
+    opacity: 0;
+  }
+
+  .rail-item::before,
+  .rail-item::after {
+    transition: none !important;
+  }
+}

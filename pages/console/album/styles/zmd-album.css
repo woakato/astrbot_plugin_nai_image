@@ -1,0 +1,1419 @@
+/* ============================================================================
+ * album/styles/zmd-album.css — 相册业务层（布局 · 外壳 · 页头 · 检查器）
+ *
+ * 作用域：所有规则挂在 .app 之下（相册根容器），独立页与 console 内嵌共用。
+ *         例外：html/body 级与 [data-shell="console"] 的差异在 zmd/layout.css 已定。
+ *
+ * 依赖：zmd/tokens.css 的变量、zmd/components.css 的原子组件、zmd/hud.css 的图形原语。
+ * 本文件只写「相册特有」的布局与结构，不重复定义按钮/输入/徽章。
+ * ========================================================================== */
+
+/* ── 1. 应用网格 ─────────────────────────────────────────────────────── */
+
+.app {
+  --sb-w: var(--sidebar);
+  --ins-w: var(--inspector);
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--sb-w) minmax(0, 1fr) var(--ins-w);
+  grid-template-rows: var(--topbar) minmax(0, 1fr) var(--statusbar);
+  grid-template-areas:
+    "top   top   insp"
+    "side  main  insp"
+    "status status status";
+  height: 100%;
+  min-height: 0;
+  background: var(--bg);
+  overflow: hidden;
+  transition: grid-template-columns var(--dur-3) var(--ease-mech);
+}
+
+.app[data-sidebar="collapsed"] {
+  --sb-w: var(--sidebar-collapsed);
+}
+
+.app[data-inspector="closed"] {
+  --ins-w: 0px;
+}
+
+/* 内嵌在 console 里：没有自己的侧栏与状态栏，检查器占满右列 */
+.app[data-shell="console"] {
+  grid-template-columns: minmax(0, 1fr) var(--ins-w, var(--inspector));
+  grid-template-rows: var(--topbar) minmax(0, 1fr);
+  grid-template-areas:
+    "top   insp"
+    "main  insp";
+}
+
+.app[data-shell="console"] > .sidebar,
+.app[data-shell="console"] > .statusbar {
+  display: none !important;
+}
+
+/* ── 2. 顶栏 ────────────────────────────────────────────────────────── */
+
+.app .topbar {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  padding: 0 var(--sp-6);
+  height: var(--topbar);
+}
+
+.app .topbar-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: 0 0 auto;
+  padding-right: var(--sp-3);
+  border-right: 1px solid var(--line-dim);
+  min-width: 0;
+}
+
+.app .brand-mark {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-family: var(--font-ui);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%);
+}
+
+.app .brand-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+}
+
+.app .brand-text b {
+  color: var(--t1);
+  font-family: var(--font-display);
+  font-size: var(--fs-base);
+  font-weight: 700;
+  letter-spacing: var(--track-3);
+  text-transform: uppercase;
+  line-height: 1.1;
+}
+
+.app .brand-text span {
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--track-2);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.app .crumbs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 240px;
+}
+
+.app .crumb {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--t4);
+  font-size: var(--fs-sm);
+  letter-spacing: var(--track-1);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--dur) var(--ease-out);
+}
+
+.app .crumb:hover {
+  color: var(--t2);
+}
+
+.app .crumb.is-current {
+  color: var(--t2);
+  cursor: default;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app .crumbs .sep {
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+}
+
+.app .topbar-center {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+}
+
+/* 搜索：唯一带角标的输入控件 */
+.app .searchbar {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  width: min(520px, 100%);
+  height: 34px;
+  padding: 0 var(--sp-2) 0 var(--sp-3);
+  background: var(--input);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  gap: var(--sp-2);
+  transition:
+    border-color var(--dur) var(--ease-out),
+    box-shadow var(--dur) var(--ease-out);
+}
+
+.app .searchbar:focus-within {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px var(--accent-haze);
+}
+
+.app .searchbar .ico-slot {
+  color: var(--t4);
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+}
+
+.app .searchbar:focus-within .ico-slot {
+  color: var(--accent-ink);
+}
+
+.app .searchbar input {
+  font-size: var(--fs-base);
+  letter-spacing: var(--track-1);
+}
+
+/* 搜索框内的刻度装饰：6 根小竖线，激活时点亮 */
+.app .zmd-scan-ticks {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  height: 12px;
+  pointer-events: none;
+  opacity: .5;
+  transition: opacity var(--dur) var(--ease-out);
+}
+
+.app .searchbar:focus-within .zmd-scan-ticks {
+  opacity: 1;
+}
+
+.app .zmd-scan-ticks i {
+  display: block;
+  width: 1px;
+  height: 6px;
+  background: var(--line-hi);
+}
+
+.app .zmd-scan-ticks i:nth-child(2n) {
+  height: 10px;
+}
+
+.app .searchbar:focus-within .zmd-scan-ticks i {
+  background: var(--accent-solid);
+}
+
+/* 搜索框四角定位标 */
+.app .corner-tick {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  pointer-events: none;
+  border-color: var(--line-hi);
+  border-style: solid;
+  opacity: 0;
+  transition: opacity var(--dur) var(--ease-out);
+}
+
+.app .searchbar:focus-within .corner-tick {
+  opacity: 1;
+  border-color: var(--accent-solid);
+}
+
+.app .corner-tick.tl {
+  top: -1px;
+  left: -1px;
+  border-width: 1px 0 0 1px;
+}
+
+.app .corner-tick.tr {
+  top: -1px;
+  right: -1px;
+  border-width: 1px 1px 0 0;
+}
+
+.app .corner-tick.bl {
+  bottom: -1px;
+  left: -1px;
+  border-width: 0 0 1px 1px;
+}
+
+.app .corner-tick.br {
+  bottom: -1px;
+  right: -1px;
+  border-width: 0 1px 1px 0;
+}
+
+.app .field-hint {
+  flex: 0 0 auto;
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+}
+
+.app .topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.app .sys-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── 3. 侧栏 ────────────────────────────────────────────────────────── */
+
+.app .sidebar {
+  grid-area: side;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  padding: var(--sp-3) var(--sp-2) var(--sp-3);
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  overflow: hidden;
+}
+
+/* 侧栏右缘刻度 */
+.app .sidebar::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: -1px;
+  bottom: 0;
+  width: 1px;
+  background-image: repeating-linear-gradient(
+    180deg,
+    var(--line-lit) 0 1px,
+    transparent 1px 12px
+  );
+  opacity: .4;
+  pointer-events: none;
+}
+
+.app .nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-bottom: var(--sp-3);
+  margin-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--line-dim);
+}
+
+.app .nav-group:last-of-type {
+  border-bottom: 0;
+}
+
+.app .nav-group-label {
+  padding: 0 6px 6px;
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  letter-spacing: var(--track-3);
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app .nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  height: 34px;
+  padding: 0 6px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  color: var(--t3);
+  font-size: var(--fs-base);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--dur) var(--ease-out),
+    color var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out);
+}
+
+.app .nav-item::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 2px;
+  height: 0;
+  background: var(--accent-solid);
+  transform: translateY(-50%);
+  transition: height var(--dur-2) var(--ease-mech);
+}
+
+.app .nav-item:hover {
+  background: var(--hover-bg);
+  color: var(--t1);
+}
+
+.app .nav-item[aria-current="page"],
+.app .nav-item.is-on {
+  background: var(--selected-bg);
+  border-color: var(--line-dim);
+  color: var(--t1);
+}
+
+.app .nav-item[aria-current="page"]::before,
+.app .nav-item.is-on::before {
+  height: 14px;
+}
+
+.app .nav-item .ico-slot {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  color: var(--t4);
+}
+
+.app .nav-item[aria-current="page"] .ico-slot,
+.app .nav-item.is-on .ico-slot {
+  color: var(--accent-ink);
+}
+
+.app .nav-item .label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app .nav-item .count {
+  flex: 0 0 auto;
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+.app .nav-item[aria-current="page"] .count {
+  color: var(--t2);
+}
+
+.app .nav-item .idx {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  background: var(--surface-2);
+  border-radius: var(--r-sm);
+  color: var(--t4);
+  font-family: var(--font-mono);
+  font-size: 9px;
+}
+
+.app .nav-item .mini-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: 0 0 4px;
+  opacity: 0;
+}
+
+.app .nav-item[aria-current="page"] .mini-dot {
+  opacity: 1;
+}
+
+.app .rail-foot {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--line-dim);
+}
+
+.app .storage-card {
+  padding: 8px;
+  background: var(--surface-1);
+  border: 1px solid var(--line-dim);
+  border-radius: var(--r-sm);
+}
+
+.app .storage-card .row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  color: var(--t4);
+  font-size: var(--fs-xs);
+  min-width: 0;
+}
+
+.app .storage-card .row b {
+  color: var(--t2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+.app .storage-card .row.is-dim {
+  color: var(--t5);
+}
+
+.app .storage-card .meter {
+  margin: 6px 0;
+}
+
+.app .rail-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* 侧栏折叠态：只剩图标 */
+.app[data-sidebar="collapsed"] .nav-group-label,
+.app[data-sidebar="collapsed"] .rail-foot,
+.app[data-sidebar="collapsed"] .nav-item .label,
+.app[data-sidebar="collapsed"] .nav-item .count,
+.app[data-sidebar="collapsed"] .nav-item .idx {
+  display: none;
+}
+
+.app[data-sidebar="collapsed"] .nav-item {
+  justify-content: center;
+  padding: 0;
+}
+
+/* ── 4. 主工作区 ────────────────────────────────────────────────────── */
+
+.app .main {
+  grid-area: main;
+  display: grid;
+  /* 显式 minmax(0,1fr)：默认 auto 列会按内容 min-content 撑开，
+     在窄视口把 .scroll 撑成 646px（内容 4 列）→ 右侧卡片被裁掉。 */
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "head"
+    "tools"
+    "work"
+    "sel";
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.app .page-head {
+  grid-area: head;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-4);
+  min-height: var(--page-head);
+  padding: var(--sp-5) var(--page-pad) var(--sp-4);
+  min-width: 0;
+}
+
+/* 页头按「主列实际宽度」响应，而不是视口宽度：侧栏折叠、检查器开关都会改变主列。
+   检查器展开时 1024 视口的主列只有 484px，标题块 + 铭牌 + 动作按钮一行放不下；
+   原来靠把 title-main 压到 0 宽硬塞，结果 h1 中文逐字竖排、铭牌越过卡片右边界。
+   具体规则在 §11 断点末尾（@container 不带特异性，必须写在基础规则之后）。 */
+.app .main {
+  container-type: inline-size;
+}
+
+.app .toolbar {
+  grid-area: tools;
+  min-height: var(--toolbar);
+  padding: 0 var(--sp-5);
+  border-bottom: 1px solid var(--line-dim);
+  background: var(--bg);
+}
+
+.app .workarea {
+  grid-area: work;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* .scroll 靠 flex:1 1 auto + min-height:0 拿到确定高度；.workarea 不是 flex 时
+   它会退化成内容高度（实测 clientHeight 2877 / workarea 662），滚轮因此无效。 */
+.app .workarea > .scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.app .selection-bar {
+  grid-area: sel;
+}
+
+/* ── 5. 页头：模块代号 + 标题 + 铭牌 + 标尺 ─────────────────────────── */
+
+.app .page-head .page-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+/* 环形代号：弧长表示处于第几段（90/180/270deg），不是随机装饰 */
+.app .page-code {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  flex: 0 0 52px;
+  border-radius: 50%;
+  background:
+    conic-gradient(
+      from 0deg,
+      var(--accent-solid) 0deg var(--zmd-arc, 90deg),
+      var(--line-dash) var(--zmd-arc, 90deg) 360deg
+    );
+  padding: 2px;
+}
+
+.app .page-code::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  background: var(--bg);
+}
+
+.app .page-code b {
+  position: relative;
+  color: var(--t1);
+  font-family: var(--font-latin);
+  font-size: var(--fs-lg);
+  font-weight: 800;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.app .page-title-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  /* 96px ≈ 「全部资产」一行不换行的宽度：再小 h1 会逐字换成竖排。
+     原 min-width:0 让它在 1024 视口直接塌成 0 宽。 */
+  min-width: 96px;
+  flex: 1 1 auto;
+}
+
+.app .page-tagline {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  letter-spacing: var(--track-3);
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app .page-tagline i {
+  width: 10px;
+  height: 1px;
+  background: var(--accent-solid);
+  flex: 0 0 10px;
+}
+
+.app .page-tagline b {
+  color: var(--t4);
+  font-weight: 400;
+}
+
+.app .page-title-main h1 {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  color: var(--t1);
+  font-family: var(--font-display);
+  font-size: var(--fs-xl);
+  font-weight: 700;
+  letter-spacing: var(--track-3);
+  text-transform: uppercase;
+  line-height: 1.1;
+  min-width: 0;
+}
+
+.app .page-title-main h1 .en {
+  color: var(--t4);
+  font-family: var(--font-latin);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  letter-spacing: var(--track-4);
+  text-transform: uppercase;
+}
+
+.app .page-title-main .meta {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  color: var(--t4);
+  font-size: var(--fs-sm);
+  letter-spacing: 0;
+}
+
+.app .page-title-main .meta .kv {
+  white-space: nowrap;
+}
+
+.app .page-title-main .meta .kv b {
+  color: var(--t2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  margin-right: 3px;
+}
+
+.app .page-plate {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+/* 模块铭牌：三格横排，像设备面板上的规格标签 */
+.app .zmd-plate {
+  display: flex;
+  align-items: stretch;
+  height: 34px;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  overflow: hidden;
+}
+
+.app .zmd-plate > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px;
+  border-right: 1px solid var(--line-dim);
+  color: var(--t4);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  letter-spacing: var(--track-2);
+  white-space: nowrap;
+}
+
+.app .zmd-plate > span:last-child {
+  border-right: 0;
+}
+
+.app .zmd-plate .k {
+  color: var(--t5);
+  font-style: normal;
+}
+
+.app .zmd-plate b {
+  color: var(--t1);
+  font-weight: 600;
+}
+
+.app .zmd-led {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--t5);
+  flex: 0 0 6px;
+}
+
+.app .zmd-led[data-state="online"] {
+  background: var(--ok);
+  box-shadow: 0 0 8px var(--ok-soft);
+}
+
+.app .zmd-led[data-state="busy"] {
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent-glow);
+  animation: zmd-led-blink 1s steps(2, end) infinite;
+}
+
+.app .page-head-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: 0 0 auto;
+  padding-top: 6px;
+  /* 换行后仍靠右对齐（标尺自己会撑满剩余宽度） */
+  margin-left: auto;
+}
+
+.app .page-ruler {
+  flex: 1 1 auto;
+  height: 1px;
+  min-width: 20px;
+  background-image: repeating-linear-gradient(
+    90deg,
+    var(--line) 0 1px,
+    transparent 1px 7px
+  );
+  opacity: .7;
+}
+
+.app .page-ruler {
+  flex: 1 1 auto;
+  height: 1px;
+  min-width: 20px;
+  background-image: repeating-linear-gradient(
+    90deg,
+    var(--line) 0 1px,
+    transparent 1px 7px
+  );
+  opacity: .7;
+}
+
+/* ── 6. 工具栏：快捷筛选 + 视图分段 + 排序 ─────────────────────────── */
+
+.app .lib-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  height: var(--toolbar);
+  min-width: 0;
+}
+
+.app .lib-toolbar .chips {
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 0;
+}
+
+.app .lib-toolbar .chips::-webkit-scrollbar {
+  display: none;
+}
+
+.app .lib-toolbar .right {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: 0 0 auto;
+}
+
+.app .select.is-sm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--ctrl-h-sm);
+  padding: 0 var(--sp-2);
+  background: var(--input);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  color: var(--t4);
+}
+
+.app .select.is-sm .lbl {
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  letter-spacing: var(--track-2);
+  white-space: nowrap;
+}
+
+.app .select.is-sm select {
+  height: 100%;
+  padding: 0 16px 0 0;
+  background: transparent;
+  border: 0;
+  color: var(--t2);
+  font-size: var(--fs-sm);
+  outline: none;
+  cursor: pointer;
+  appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--t4) 50%),
+    linear-gradient(135deg, var(--t4) 50%, transparent 50%);
+  background-position: calc(100% - 7px) calc(50% + 1px), calc(100% - 3px) calc(50% + 1px);
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+}
+
+.app .select.is-sm select option {
+  background: var(--popover);
+  color: var(--t1);
+}
+
+/* ── 7. 检查器 ──────────────────────────────────────────────────────── */
+
+.app .inspector {
+  grid-area: insp;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  overflow: hidden;
+  transition: opacity var(--dur-2) var(--ease-out);
+}
+
+.app[data-inspector="closed"] .inspector {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.app .inspector-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 40px;
+  padding: 0 var(--sp-2) 0 var(--sp-4);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-1);
+  flex: 0 0 auto;
+}
+
+.app .inspector-head .u-label {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app .inspector-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-3) var(--sp-4) var(--sp-6);
+  scrollbar-gutter: stable;
+}
+
+.app .insp-block {
+  padding: var(--sp-3) 0;
+  border-bottom: 1px solid var(--line-dim);
+}
+
+.app .insp-block:last-child {
+  border-bottom: 0;
+}
+
+.app .insp-block-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-bottom: var(--sp-2);
+}
+
+.app .insp-block-head .no {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 16px;
+  padding: 0 4px;
+  background: var(--surface-2);
+  border-radius: var(--r-sm);
+  color: var(--accent-ink);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0;
+  flex: 0 0 auto;
+}
+
+.app .insp-block-head .u-label {
+  color: var(--t4);
+  font-size: var(--fs-xs);
+  letter-spacing: var(--track-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app .filter-form {
+  display: flex;
+  flex-direction: column;
+}
+
+.app .filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: var(--sp-3);
+}
+
+.app .filter-field > .u-label {
+  color: var(--t5);
+  font-size: var(--fs-xxs);
+}
+
+/* 检查器里的模型输入与来源下拉：走统一控件规格（旧 CSS 没覆盖，会退化浏览器默认样式） */
+.app .filter-field .field input,
+.app .filter-field select {
+  width: 100%;
+  height: 30px;
+  padding: 0 var(--sp-2);
+  background: var(--input);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  color: var(--t1);
+  font-family: var(--font-ui);
+  font-size: var(--fs-sm);
+  outline: none;
+  transition:
+    border-color var(--dur) var(--ease-out),
+    box-shadow var(--dur) var(--ease-out);
+}
+
+.app .filter-field .field input::placeholder {
+  color: var(--t4);
+  opacity: 1;
+}
+
+.app .filter-field .field input:focus,
+.app .filter-field select:focus {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px var(--accent-haze);
+}
+
+.app .filter-field select {
+  appearance: none;
+  padding-right: 22px;
+  cursor: pointer;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--t4) 50%),
+    linear-gradient(135deg, var(--t4) 50%, transparent 50%);
+  background-position:
+    calc(100% - 11px) calc(50% + 1px),
+    calc(100% - 7px) calc(50% + 1px);
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+}
+
+.app .filter-field select option {
+  background: var(--popover);
+  color: var(--t1);
+}
+
+.app .text-box {
+  max-height: 180px;
+  overflow-y: auto;
+  padding: var(--sp-2);
+  background: var(--input);
+  border: 1px solid var(--line-dim);
+  border-radius: var(--r-sm);
+  color: var(--t2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+.app .text-box.is-empty {
+  color: var(--t5);
+  font-family: var(--font-ui);
+  font-style: normal;
+}
+
+/* ── 8. 状态栏 ──────────────────────────────────────────────────────── */
+
+.app .statusbar {
+  grid-area: status;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  height: var(--statusbar);
+  padding: 0 var(--sp-4);
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  color: var(--t4);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  letter-spacing: var(--track-1);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.app .statusbar .seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.app .statusbar .seg b {
+  color: var(--t2);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.app .statusbar .seg > span:not(.scanbar) {
+  color: var(--t5);
+}
+
+.app .statusbar .dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.app .statusbar .seg.is-err .dot {
+  background: var(--err);
+}
+
+.app .statusbar .fill {
+  flex: 1 1 auto;
+}
+
+.app .statusbar kbd {
+  height: 15px;
+  min-width: 15px;
+  font-size: 9px;
+}
+
+.app .statusbar .zmd-wave-live {
+  display: inline-block;
+  width: 34px;
+  height: 8px;
+  background-image: url("../assets/tex/freq-line.png");
+  background-repeat: repeat-x;
+  background-size: auto 8px;
+  opacity: .7;
+  animation: zmd-wave-drift 4s linear infinite;
+}
+
+/* ── 9. 启动屏 ──────────────────────────────────────────────────────── */
+
+.app + .boot,
+.boot {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-boot);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  background: var(--void);
+  transition:
+    opacity var(--dur-4) var(--ease-out),
+    visibility 0s linear var(--dur-4);
+}
+
+.boot.is-done {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.boot-mark {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-family: var(--font-display);
+  font-size: var(--fs-xl);
+  font-weight: 700;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%);
+  animation: zmd-layer-in var(--dur-3) var(--ease-out) both;
+}
+
+.boot-title {
+  color: var(--t1);
+  font-family: var(--font-display);
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  letter-spacing: var(--track-4);
+  text-transform: uppercase;
+  animation: zmd-layer-in var(--dur-3) var(--ease-out) 80ms both;
+}
+
+/* 启动进度：一根 160px 的分段线，从中间向两侧展开 */
+.boot-meter {
+  position: relative;
+  width: 160px;
+  height: 2px;
+  background: var(--track);
+  overflow: hidden;
+  animation: zmd-layer-in var(--dur-3) var(--ease-out) 140ms both;
+}
+
+.boot-meter::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 46%;
+  background: var(--accent);
+  animation: zmd-progress-indeterminate 1.4s var(--ease-in-out) infinite;
+}
+
+.boot-sub {
+  color: var(--t5);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  letter-spacing: var(--track-3);
+  text-transform: uppercase;
+  animation: zmd-layer-in var(--dur-3) var(--ease-out) 200ms both;
+}
+
+/* ── 10. 角标装饰（页面四角） ──────────────────────────────────────── */
+
+/* 页面四角角标。相册独立页里这两个 div 是 body 的直接子级（不在 .app 内），
+   所以不能挂 .app 前缀，否则独立页永远不显示。 */
+.corner {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  pointer-events: none;
+  opacity: .5;
+  border-color: var(--line-hi);
+  border-style: solid;
+  z-index: 2;
+}
+
+.corner.is-tl {
+  top: 8px;
+  left: 8px;
+  border-width: 1px 0 0 1px;
+}
+
+.corner.is-br {
+  right: 8px;
+  bottom: 8px;
+  border-width: 0 1px 1px 0;
+}
+
+/* ── 11. 断点 ──────────────────────────────────────────────────────── */
+
+@media (max-width: 1439px) {
+  .app {
+    --ins-w: 300px;
+  }
+
+  .app[data-inspector="closed"] {
+    --ins-w: 0px;
+  }
+}
+
+@media (max-width: 1023px) {
+  .app {
+    --sb-w: var(--sidebar-collapsed);
+  }
+
+  .app .nav-group-label,
+  .app .rail-foot,
+  .app .nav-item .label,
+  .app .nav-item .count,
+  .app .nav-item .idx {
+    display: none;
+  }
+
+  .app .nav-item {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .app .page-head {
+    padding: var(--sp-3) var(--sp-4) var(--sp-2);
+  }
+
+  .app .toolbar,
+  .app .inspector-body {
+    padding-left: var(--sp-4);
+    padding-right: var(--sp-4);
+  }
+}
+
+@media (max-width: 767px) {
+  .app {
+    --sb-w: 0px;
+    --ins-w: 0px;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: var(--topbar) minmax(0, 1fr) var(--statusbar);
+    grid-template-areas:
+      "top"
+      "main"
+      "status";
+  }
+
+  .app > .sidebar {
+    /* 移动端左栏转抽屉：由 data-drawer 控制 */
+    position: fixed;
+    top: var(--topbar);
+    bottom: 0;
+    left: 0;
+    z-index: var(--z-overlay);
+    width: var(--sidebar);
+    transform: translateX(-100%);
+    transition: transform var(--dur-3) var(--ease-mech);
+    display: flex !important;
+  }
+
+  .app[data-drawer="open"] > .sidebar {
+    transform: none;
+  }
+
+  .app .inspector {
+    position: fixed;
+    top: var(--topbar);
+    right: 0;
+    bottom: 0;
+    z-index: var(--z-overlay);
+    width: min(340px, 88vw);
+    transform: translateX(100%);
+    transition: transform var(--dur-3) var(--ease-mech);
+    opacity: 1;
+  }
+
+  /* 移动端默认关闭（onResize 会把 data-inspector 置 closed）：
+     关着就彻底不参与布局与命中测试，避免浮层挡住相册。 */
+  .app[data-inspector="closed"] .inspector {
+    display: none;
+  }
+
+  .app[data-inspector="open"] .inspector {
+    transform: none;
+  }
+
+  .app .page-head {
+    min-height: 0;
+    padding: var(--sp-3) var(--sp-3) var(--sp-2);
+  }
+
+  .app .page-plate {
+    display: none;
+  }
+
+  .app .page-code {
+    width: 42px;
+    height: 42px;
+    flex-basis: 42px;
+  }
+
+  .app .page-title-main h1 {
+    font-size: var(--fs-lg);
+  }
+
+  .app .topbar-brand,
+  .app .crumbs {
+    display: none;
+  }
+
+  .app .topbar {
+    padding: 0 var(--sp-3);
+    gap: var(--sp-2);
+  }
+
+  .app .searchbar {
+    width: 100%;
+  }
+
+  .app .toolbar,
+  .app .lib-toolbar {
+    padding-left: var(--sp-3);
+    padding-right: var(--sp-3);
+  }
+
+  .app .lib-toolbar {
+    gap: var(--sp-2);
+  }
+
+  .app .statusbar .seg.optional {
+    display: none;
+  }
+}
+
+/* 页头按主列宽度重排（@container 不带特异性，所以放在所有基础规则之后）。
+   700px：标题块 + 铭牌一行放得下，动作按钮掉到第二行；
+   520px：连铭牌都保不住，整块让位（信息在 tagline 与工具栏徽标里重复）。 */
+@container (max-width: 700px) {
+  .app .page-head {
+    flex-wrap: wrap;
+  }
+}
+
+@container (max-width: 520px) {
+  .app .page-plate {
+    display: none;
+  }
+}
+
+/* ── 12. 减弱动效 / 主题细节 ───────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .app {
+    transition: none !important;
+  }
+
+  .boot,
+  .boot-mark,
+  .boot-title,
+  .boot-meter,
+  .boot-sub {
+    animation: none !important;
+  }
+
+  .app .zmd-wave-live {
+    animation: none !important;
+  }
+}
+
+/* 亮色：纸面图纸，侧栏与检查器用浅纸底，线更淡 */
+html[data-theme="light"] .app {
+  background: var(--bg);
+}
+
+html[data-theme="light"] .app .page-code::before {
+  background: var(--bg);
+}
+
+html[data-theme="light"] .app .boot-mark {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
