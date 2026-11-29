@@ -2089,6 +2089,13 @@
     else hide(els.galleryMetaList);
   }
 
+  // 相册「发到生图台」：只回填参数（提示词/画师串/模型/尺寸/步数/scale/cfg/采样器/负面/seed）。
+  document.addEventListener("nai:apply-gallery-record", (event) => {
+    const detail = event && event.detail;
+    if (!detail) return;
+    applyGalleryRecordToPanel(detail);
+  });
+
   function applyGalleryRecordToPanel(image) {
     if (!image) return;
     const prompt = typeof image.prompt === "string" ? image.prompt : "";

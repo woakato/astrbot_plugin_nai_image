@@ -286,6 +286,10 @@ function cardMarkup(item, index = 0) {
          <button class="media-act" type="button" data-act="nsfw-one" data-id="${id}" aria-label="${sensitive ? '标记为 SFW' : '标记为敏感'}">
            ${icon(sensitive ? 'unlock' : 'lock')}
          </button>
+         <button class="media-act" type="button" data-act="to-studio" data-id="${id}"
+                 aria-label="发到生图台" data-tip="回填生图参数">
+           ${icon('external')}
+         </button>
          <span class="fill"></span>
          <button class="media-act is-danger" type="button" data-act="delete-one" data-id="${id}" aria-label="移入回收站">
            ${icon('trash')}

@@ -408,6 +408,28 @@ function cycleDensity() {
 
 /* ── 动作分发 ─────────────────────────────────────────────────── */
 
+/** 把相册记录送到生图台：只回填生成参数，不碰参考图、不切当前结果。 */
+function sendToStudio(item) {
+  const extra = item.extra && typeof item.extra === 'object' ? item.extra : {};
+  const metadata = {
+    artist: extra.artist ?? extra.artists ?? null,
+    model: item.model ?? extra.model ?? null,
+    size: extra.size ?? null,
+    steps: item.steps ?? extra.steps ?? null,
+    scale: item.scale ?? extra.scale ?? null,
+    cfg: extra.cfg ?? null,
+    sampler: item.sampler ?? extra.sampler ?? null,
+    negative: extra.negative ?? extra.uc ?? null,
+    seed: item.seed ?? extra.seed ?? null,
+  };
+  document.dispatchEvent(
+    new CustomEvent('nai:send-to-studio', {
+      detail: { prompt: String(item.prompt || ''), metadata },
+    })
+  );
+  toast('已发送到生图台', { tone: 'ok' });
+}
+
 export async function handleAction(act, el, event) {
   window.__lastAct = act;
   switch (act) {
@@ -536,6 +558,13 @@ export async function handleAction(act, el, event) {
       const item = state.items.find((row) => row.id === id);
       if (!item) return;
       await store.mutateNsfw(id, !item.nsfw);
+      return;
+    }
+    case 'to-studio': {
+      const id = Number(el.dataset.id);
+      const item = state.items.find((row) => row.id === id);
+      if (!item) return;
+      sendToStudio(item);
       return;
     }
     case 'open-source-root':

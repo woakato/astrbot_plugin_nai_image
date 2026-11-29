@@ -109,6 +109,16 @@
   }
 
 
+  /* 相册 → 生图台：先切视图，再把记录交给 studio 模块（它自己监听 nai:apply-gallery-record） */
+  document.addEventListener("nai:send-to-studio", (event) => {
+    const detail = event && event.detail;
+    if (!detail) return;
+    showView("studio");
+    document.dispatchEvent(
+      new CustomEvent("nai:apply-gallery-record", { detail })
+    );
+  });
+
   /* ── 视图切换 ─────────────────────────────────────────────────── */
 
 const VIEW_KEY = "nai.console.view";
