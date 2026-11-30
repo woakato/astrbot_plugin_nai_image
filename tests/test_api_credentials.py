@@ -1,15 +1,22 @@
 """Credential migration to the unified native NovelAI protocol configuration."""
 
 import asyncio
+import base64
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from test_starbridge import Session
+from test_starbridge import Response, Session
 
 from astrbot.core.config.astrbot_config import AstrBotConfig
-from main import PLUGIN_NAME, NAIGenerateImagePlugin, migrate_invalid_call_mode
+from main import (
+    PLUGIN_NAME,
+    NAIGenerateImagePlugin,
+    _accept_image_bytes,
+    _mask_config_secrets,
+    migrate_invalid_call_mode,
+)
 
 SCHEMA = json.loads(
     (Path(__file__).resolve().parents[1] / "_conf_schema.json").read_text(
@@ -730,4 +737,166 @@ def test_v211_migration_resets_active_channel_to_primary_and_clears_fallback_on_
         recovered.openai_director_fallback_images
         == saved_recovered["openai_director_fallback_images"]
         == []
+    )
+
+
+# ---------------------------------------------------------------- 密钥类型 / 图片准入
+
+NON_IMAGE = b"<html><body>502 Bad Gateway</body></html>"
+
+
+def _png_bytes() -> bytes:
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (8, 8), "red").save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def test_config_api_keeps_numeric_fields_named_like_secrets(load_plugin):
+    """interrogate_max_tokens 是 int 配置，键名含 token 但不是密钥。"""
+    plugin, _ = load_plugin(
+        {"interrogate_max_tokens": 700, "openai_api_key": "sk-live"}
+    )
+    payload = json.loads(asyncio.run(plugin._api_config_get()).body)["data"]
+    assert payload["interrogate_max_tokens"] == 700
+    assert payload["openai_api_key"] == "已配置"
+
+
+def test_config_post_accepts_numeric_field_named_like_secret(load_plugin, monkeypatch):
+    plugin, _ = load_plugin({"interrogate_max_tokens": 700})
+
+    class FakeReq:
+        async def json(self, default=None):
+            return {"interrogate_max_tokens": 900}
+
+    monkeypatch.setattr("main.web_request", FakeReq(), raising=False)
+    data = json.loads(asyncio.run(plugin._api_config_post()).body)["data"]
+    assert data["saved"] == ["interrogate_max_tokens"]
+    assert data["masked"]["interrogate_max_tokens"] == 900
+    saved = json.loads(Path(plugin._config_path()).read_text(encoding="utf-8-sig"))
+    assert saved["interrogate_max_tokens"] == 900
+
+
+def test_mask_config_secrets_without_schema_keeps_legacy_behaviour():
+    """没有 schema 时退回键名启发式，既有调用点的行为不变。"""
+    assert _mask_config_secrets({"interrogate_max_tokens": 700}) == {
+        "interrogate_max_tokens": "已配置"
+    }
+    assert _mask_config_secrets({"openai_api_key": "sk-live"}) == {
+        "openai_api_key": "已配置"
+    }
+
+
+def test_accept_image_bytes_classifies_inputs():
+    png = _png_bytes()
+    assert _accept_image_bytes(b"") == (None, "empty_response")
+    assert _accept_image_bytes(NON_IMAGE) == (None, "not_an_image")
+    assert _accept_image_bytes(png) == (png, "ok")
+
+
+class _UrlSession(Session):
+    """URL 下载路径需要 get；基类 Session 只实现 post。"""
+
+    def __init__(self, raw: bytes, handler=None):
+        super().__init__(handler)
+        self.raw = raw
+
+    def get(self, url, *, timeout=None, **kwargs):
+        self.calls.append({"endpoint": url, "method": "get"})
+        return Response(raw=self.raw, status=200)
+
+
+def _starbridge_plugin(handler=None, session=None):
+    """复用 test_starbridge.plugin 的属性集，按需替换 session。"""
+    from test_starbridge import plugin as build
+
+    value = build(handler=handler)
+    if session is not None:
+        value._session = session
+    return value
+
+
+def _starbridge_images(values):
+    """原生协议的真实响应形状：images[].image（normalize 只认这个字段）。"""
+    return {"images": [{"image": value} for value in values]}
+
+
+def test_openai_rejects_non_image_b64():
+    value = _starbridge_plugin(
+        handler=lambda endpoint, body: Response(
+            _starbridge_images([base64.b64encode(NON_IMAGE).decode()]), status=200
+        )
+    )
+    images, reason = asyncio.run(value._openai_generate("a red apple", "1024x1024"))
+    assert images == []
+    assert reason == "not_an_image"
+    value._archive_generated_image.assert_not_awaited()
+
+
+def test_openai_rejects_non_image_data_uri():
+    payload = "data:image/png;base64," + base64.b64encode(NON_IMAGE).decode()
+    value = _starbridge_plugin(
+        handler=lambda endpoint, body: Response(_starbridge_images([payload]), status=200)
+    )
+    images, reason = asyncio.run(value._openai_generate("a red apple", "1024x1024"))
+    assert images == []
+    assert reason == "not_an_image"
+    value._archive_generated_image.assert_not_awaited()
+
+
+def test_openai_rejects_non_image_url_download(monkeypatch):
+    monkeypatch.setattr(
+        "main.normalize_starbridge_response",
+        lambda body: {"data": [{"url": "https://cdn.example/x.png"}]},
+    )
+    value = _starbridge_plugin(
+        handler=lambda endpoint, body: Response({"images": []}, status=200),
+        session=_UrlSession(NON_IMAGE),
+    )
+    images, reason = asyncio.run(value._openai_generate("a red apple", "1024x1024"))
+    assert images == []
+    assert reason == "not_an_image"
+    value._archive_generated_image.assert_not_awaited()
+
+
+def test_openai_keeps_valid_image_after_rejecting_bad_sibling():
+    good = _png_bytes()
+    value = _starbridge_plugin(
+        handler=lambda endpoint, body: Response(
+            _starbridge_images(
+                [
+                    base64.b64encode(NON_IMAGE).decode(),
+                    base64.b64encode(good).decode(),
+                ]
+            ),
+            status=200,
+        )
+    )
+    images, reason = asyncio.run(value._openai_generate("a red apple", "1024x1024"))
+    assert reason == "ok"
+    assert images == [good]
+    assert value._archive_generated_image.await_count == 1
+
+
+def test_archive_generated_image_refuses_non_image(tmp_path):
+    plugin = object.__new__(NAIGenerateImagePlugin)
+    plugin.save_image_history = True
+    plugin.save_generation_parameters = False
+    plugin._image_history_dir = tmp_path
+    plugin._image_history_lock = asyncio.Lock()
+    plugin.image_history_limit = 0
+
+    asyncio.run(plugin._archive_generated_image(NON_IMAGE, {"tag": "1girl"}))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_image_history_extension_covers_gif_and_bmp():
+    assert NAIGenerateImagePlugin._image_history_extension(b"GIF89a....") == ".gif"
+    assert NAIGenerateImagePlugin._image_history_extension(b"BM123456") == ".bmp"
+    assert (
+        NAIGenerateImagePlugin._image_history_extension(b"\x89PNG\r\n\x1a\n....")
+        == ".png"
     )
