@@ -292,6 +292,33 @@ def test_llm_tool_style_disabled_forces_plugin_default_style():
     )
 
 
+def test_llm_tool_style_disabled_ignores_style_slot_override():
+    """关闭 enable_tool_style 时，即使模型从历史上下文带了画风槽位名也不得覆盖默认画风/模型/画师串。"""
+
+    plugin = make_plugin((b"test-image-bytes", "ok"))
+    plugin.enable_tool_style = False
+    plugin.enable_artist_slots = True
+    plugin.image_style = "vertical"
+    plugin._match_style_slot = lambda _name: {
+        "id": 4,
+        "name": "本子里番风",
+        "model": "nai-diffusion-4-5-full",
+        "artists": "artist:doujin",
+    }
+    event = FakeEvent()
+
+    results = asyncio.run(
+        collect_results(
+            plugin.NAI_Generate_Image(event, "1girl", "本子里番风", "方图")
+        )
+    )
+
+    assert results == ["图片已生成并发送给用户，请根据本次请求继续回复。"]
+    plugin._generate_one.assert_awaited_once_with(
+        "1girl", "vertical", "方图", model=None, custom_artists=None
+    )
+
+
 def test_refresh_llm_tool_schema_hides_style_and_switches_size_format():
     plugin = make_plugin((b"test-image-bytes", "ok"))
     registered = {

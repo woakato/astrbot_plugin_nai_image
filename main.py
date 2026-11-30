@@ -7150,9 +7150,14 @@ class NAIGenerateImagePlugin(Star):
         raw_style = str(style or "").strip()
         if raw_style == "自定义":
             raw_style = "custom"
-        # 优先把 style 当作「画风槽位名」来匹配：槽位开启时，模型可以直接按
-        # 用户在设置页起的画风名选画风，该槽位绑定的模型与画师串一起生效。
-        style_slot = self._match_style_slot(raw_style) if raw_style else None
+        # 优先把 style 当作「画风槽位名」来匹配：仅在「开启画风参数」且槽位开启时
+        # 才允许模型按槽位名覆盖默认画风、模型与画师串；关闭时模型传来的 style
+        #（例如从对话历史延续过来的旧参数）一律忽略。
+        style_slot = (
+            self._match_style_slot(raw_style)
+            if (self.enable_tool_style and raw_style)
+            else None
+        )
         if style_slot is not None:
             style = normalize_image_style(self.image_style) or "vertical"
             slot_model = str(style_slot.get("model") or "")
