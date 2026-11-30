@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any, Iterable
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -23,8 +23,8 @@ CREATE TABLE IF NOT EXISTS meta (
 
 CREATE TABLE IF NOT EXISTS sources (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
-    name      TEXT NOT NULL UNIQUE,
-    root      TEXT NOT NULL,
+    name      TEXT NOT NULL,
+    root      TEXT NOT NULL UNIQUE,
     adapter   TEXT NOT NULL,
     enabled   INTEGER NOT NULL DEFAULT 1,
     last_scan REAL NOT NULL DEFAULT 0
@@ -127,6 +127,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "sha256" not in columns:
         # v3：内容哈希。老库补列后是 NULL，由扫描侧「未变但无哈希」的分支补算。
         conn.execute("ALTER TABLE images ADD COLUMN sha256 TEXT")
+    if not _sources_has_unique_root(conn):
+        # v4：唯一键从 name 换成 root。两个 同名不同路径 的目录曾互相覆盖：
+        # 后登记的 root 会顶掉先登记的，旧 root 下已索引的行整批指向错路径。
+        _rebuild_sources_for_unique_root(conn)
     # 索引与版本号解耦：历史库可能已被标成 v2、却从未建过这个索引
     # （v2 分支只在「版本 < 2」时执行，而新建库当年直接写 2 就 return）。
     # CREATE INDEX IF NOT EXISTS 本身幂等，无条件执行才不会再被版本号挡住。
@@ -144,6 +148,69 @@ def get_meta(conn: sqlite3.Connection, key: str) -> str | None:
     return row["value"] if row else None
 
 
+def _sources_has_unique_root(conn: sqlite3.Connection) -> bool:
+    """sources 表当前是否以 root 为唯一键。"""
+    for index in conn.execute("PRAGMA index_list(sources)").fetchall():
+        if not index["unique"]:
+            continue
+        columns = [
+            row["name"]
+            for row in conn.execute(f"PRAGMA index_info('{index['name']}')").fetchall()
+        ]
+        if columns == ["root"]:
+            return True
+    return False
+
+
+def _rebuild_sources_for_unique_root(conn: sqlite3.Connection) -> None:
+    """把 sources 的唯一键从 name 改成 root（v4 迁移）。
+
+    顺序是关键：``images.source_id`` 带 ``ON DELETE CASCADE``，所以必须先把
+    images 指到保留行、再删旧表；反过来（先删重复 source）会连图片行一起删掉。
+    外键检查在重建期间关闭，重建完再打开。
+    """
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        conn.execute(
+            "CREATE TABLE sources_v4 ("
+            " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            " name TEXT NOT NULL,"
+            " root TEXT NOT NULL UNIQUE,"
+            " adapter TEXT NOT NULL,"
+            " enabled INTEGER NOT NULL DEFAULT 1,"
+            " last_scan REAL NOT NULL DEFAULT 0)"
+        )
+        kept: dict[str, int] = {}
+        rows = conn.execute(
+            "SELECT id, name, root, adapter, enabled, last_scan FROM sources ORDER BY id"
+        ).fetchall()
+        for row in rows:
+            root = str(row["root"])
+            if root in kept:
+                conn.execute(
+                    "UPDATE images SET source_id = ? WHERE source_id = ?",
+                    (kept[root], int(row["id"])),
+                )
+                continue
+            kept[root] = int(row["id"])
+            conn.execute(
+                "INSERT INTO sources_v4 (id, name, root, adapter, enabled, last_scan) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    int(row["id"]),
+                    row["name"],
+                    root,
+                    row["adapter"],
+                    int(row["enabled"] or 1),
+                    float(row["last_scan"] or 0),
+                ),
+            )
+        conn.execute("DROP TABLE sources")
+        conn.execute("ALTER TABLE sources_v4 RENAME TO sources")
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
 def set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
     conn.execute(
         "INSERT INTO meta (key, value) VALUES (?, ?) "
@@ -156,12 +223,16 @@ def set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
 
 
 def upsert_source(conn: sqlite3.Connection, name: str, root: str, adapter: str) -> int:
-    """按名字登记数据源，返回 id。已存在则更新 root/adapter。"""
-    row = conn.execute("SELECT id FROM sources WHERE name = ?", (name,)).fetchone()
+    """按 root 登记数据源，返回 id。
+
+    ``root`` 是唯一键（v4 起）：同名的不同目录不再互相覆盖；``name`` 只作展示。
+    已存在的源会被重新置为启用（配置里还在 = 该扫）。
+    """
+    row = conn.execute("SELECT id FROM sources WHERE root = ?", (root,)).fetchone()
     if row:
         conn.execute(
-            "UPDATE sources SET root = ?, adapter = ? WHERE id = ?",
-            (root, adapter, row["id"]),
+            "UPDATE sources SET name = ?, adapter = ?, enabled = 1 WHERE id = ?",
+            (name, adapter, int(row["id"])),
         )
         return int(row["id"])
     cur = conn.execute(
@@ -179,6 +250,54 @@ def list_sources(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         "FROM sources s ORDER BY s.id"
     ).fetchall()
     return [dict(r) for r in rows]
+
+
+def list_enabled_sources(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """扫描只认启用的源；被停用的行保留索引，重新启用后无需重扫。"""
+    rows = conn.execute(
+        "SELECT s.id, s.name, s.root, s.adapter, s.enabled, s.last_scan, "
+        "  (SELECT COUNT(*) FROM images i "
+        "     WHERE i.source_id = s.id AND i.deleted_at IS NULL) AS count "
+        "FROM sources s WHERE s.enabled = 1 ORDER BY s.id"
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def sync_sources(
+    conn: sqlite3.Connection, desired: list[tuple[str, str, str]]
+) -> dict[str, int]:
+    """按当前配置对齐数据源：配置里的置 enabled=1，其余置 enabled=0。
+
+    原来的 ``_register_sources`` 只 upsert、从不清理：用户关掉「启用 NAI 源」或
+    改掉 extra_dirs 后，旧源仍留在表里被每次扫描遍历（对着不存在的目录报错）。
+    这里做一次对齐，停用的行不删——历史索引保留，重新打开即恢复。
+    """
+    kept: set[str] = set()
+    added = updated = 0
+    for name, root, adapter in desired:
+        row = conn.execute("SELECT id FROM sources WHERE root = ?", (root,)).fetchone()
+        if row:
+            conn.execute(
+                "UPDATE sources SET name = ?, adapter = ?, enabled = 1 WHERE id = ?",
+                (name, adapter, int(row["id"])),
+            )
+            updated += 1
+        else:
+            conn.execute(
+                "INSERT INTO sources (name, root, adapter) VALUES (?, ?, ?)",
+                (name, root, adapter),
+            )
+            added += 1
+        kept.add(root)
+    disabled = 0
+    for row in conn.execute(
+        "SELECT id, root FROM sources WHERE enabled = 1"
+    ).fetchall():
+        if str(row["root"]) in kept:
+            continue
+        conn.execute("UPDATE sources SET enabled = 0 WHERE id = ?", (int(row["id"]),))
+        disabled += 1
+    return {"added": added, "updated": updated, "disabled": disabled}
 
 
 def mark_source_scanned(conn: sqlite3.Connection, source_id: int) -> None:

@@ -16,6 +16,7 @@
     },
     "image_gen_key": {
         "type": "string",
+        "secret": true,
         "default": "",
         "description": "生图 Token",
         "hint": "必填。在 nai.sta1n.cn 申请到的 toUserId。",
@@ -180,6 +181,7 @@
     },
     "openai_api_key": {
         "type": "string",
+        "secret": true,
         "default": "",
         "description": "渠道 1 API Key",
         "hint": "填写渠道 1 提供的 API Key。Vibe 参考会逐图付费编码；编码与生图请求均不自动重试。",
@@ -207,6 +209,7 @@
     },
     "openai_backup_key": {
         "type": "string",
+        "secret": true,
         "default": "",
         "description": "渠道 2 API Key（备选）",
         "hint": "填写渠道 2 提供的 API Key。",
@@ -222,6 +225,7 @@
     },
     "starbridge_api_key": {
         "type": "string",
+        "secret": true,
         "default": "",
         "description": "旧版星桥 API Key（已自动迁移）",
         "invisible": true
@@ -859,6 +863,7 @@
     },
     "proxy_token": {
         "type": "string",
+        "secret": true,
         "default": "",
         "description": "本地代理访问令牌（可选）",
         "hint": "留空 = 不校验（本机任意进程都能用你的额度生图）。多用户主机或装了不可信软件时建议设一个随机串；设置后调用方需带 Authorization: Bearer <令牌>，修改后需要重载插件。",

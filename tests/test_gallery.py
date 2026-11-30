@@ -251,3 +251,39 @@ def test_gallery_delete_removes_image_and_sidecars(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         delete_gallery_image(tmp_path, "../nai_1.png")
 
+
+def _call_gallery_delete(tmp_path, monkeypatch, body):
+    """按给定请求体跑一次硬删除，返回 (响应, 目标文件路径)。"""
+    image = tmp_path / "nai_1.png"
+    saved_image(image)
+    plugin = object.__new__(NAIGenerateImagePlugin)
+    plugin._image_history_dir = tmp_path
+    plugin._image_history_lock = asyncio.Lock()
+    monkeypatch.setattr("main.web_request", GalleryRequest(body))
+    response = asyncio.run(plugin._test_panel_gallery_delete())
+    return response, image
+
+
+def test_gallery_delete_without_confirm_still_deletes(tmp_path, monkeypatch):
+    """旧前端只发 {name}：缺省 confirm 必须放行，否则真实界面点了就 400。"""
+    response, image = _call_gallery_delete(tmp_path, monkeypatch, {"name": "nai_1.png"})
+    assert response.status_code == 200
+    assert not image.exists()
+
+
+def test_gallery_delete_confirm_false_rejected(tmp_path, monkeypatch):
+    response, image = _call_gallery_delete(
+        tmp_path, monkeypatch, {"name": "nai_1.png", "confirm": False}
+    )
+    assert response.status_code == 400
+    assert image.exists()
+
+
+def test_gallery_delete_confirm_string_rejected(tmp_path, monkeypatch):
+    """字符串 "false" 不是假值：必须按「显式未确认」拒绝，不能当放行。"""
+    response, image = _call_gallery_delete(
+        tmp_path, monkeypatch, {"name": "nai_1.png", "confirm": "false"}
+    )
+    assert response.status_code == 400
+    assert image.exists()
+

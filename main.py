@@ -206,7 +206,20 @@ SECRET_MASK_VALUE = "已配置"
 _CONFIG_WRITE_LOCK = threading.Lock()
 
 
-def _is_secret_config_key(key: Any) -> bool:
+def _is_secret_config_key(key: Any, spec: Any = None) -> bool:
+    """判断某个配置键是否是密钥。
+
+    能拿到 schema 时以类型为准：**非字符串不可能是密钥**。
+    ``interrogate_max_tokens``（整数）曾被 ``"token" in name`` 误判成密钥——
+    掩码后读出来是字符串「已配置」，写回去又被当成掩码跳过，等于永久不可编辑。
+    没有 spec 时退回键名启发式，保持既有调用点的行为。
+    """
+    if isinstance(spec, dict):
+        if spec.get("secret") is True:
+            return True
+        kind = spec.get("type")
+        if kind is not None and kind != "string":
+            return False
     name = str(key or "").strip().lower()
     if not name:
         return False
@@ -219,11 +232,17 @@ def _is_secret_config_key(key: Any) -> bool:
     )
 
 
-def _mask_config_secrets(data: dict[str, Any]) -> dict[str, Any]:
-    """把配置里的敏感值替换成掩码（有值 → 已配置，无值 → 空串）。"""
+def _mask_config_secrets(
+    data: dict[str, Any], schema: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """把配置里的敏感值替换成掩码（有值 → 已配置，无值 → 空串）。
+
+    ``schema`` 可选：传了才能按字段类型排除「名字像密钥、类型不是字符串」的配置。
+    """
     masked: dict[str, Any] = {}
+    specs = schema if isinstance(schema, dict) else {}
     for key, value in (data or {}).items():
-        if _is_secret_config_key(key):
+        if _is_secret_config_key(key, specs.get(key)):
             masked[key] = SECRET_MASK_VALUE if str(value or "").strip() else ""
         else:
             masked[key] = value
@@ -566,8 +585,9 @@ def _looks_like_image_bytes(raw: bytes) -> bool:
 
     上游在限流/风控/网关异常时会返回 200 + HTML/SVG 占位内容；旧实现只看
     「200 且非空」，于是这些内容被当成功图片存成 .img 进相册（库里已有 54 个）。
-    先用魔数快速判定；体积异常小（< 1 KiB，真实生成图不会这么小）时再让 PIL
-    真解码一次，避免「魔数对、内容坏」也放过去。
+    先按魔数快速判定：魔数对得上就放行（真实生成图可能只有几百字节，加体积阈值
+    会误杀正常小图）；魔数对不上时再让 PIL 真解码一次，避免「扩展名对、内容坏」
+    也被放过去。
     """
     if not raw:
         return False
@@ -587,16 +607,31 @@ def _looks_like_image_bytes(raw: bytes) -> bool:
 
 
 def _validate_image_bytes(raw: bytes) -> tuple[bytes | None, str]:
-    """校验生成结果；不合格时返回 (None, reason)，调用方据此走失败分支。"""
+    """判定一段字节是否为可用图片（纯判定，不记日志）。"""
     if not raw:
         return None, "empty_response"
     if not _looks_like_image_bytes(raw):
-        logger.warning(
-            f"{LOG_TAG} [generate] 上游返回的不是图片，已拒绝入库 | "
-            f"bytes={len(raw)} magic={raw[:12]!r}"
-        )
         return None, "not_an_image"
     return raw, "ok"
+
+
+def _accept_image_bytes(
+    raw: bytes, *, source: str = "generate"
+) -> tuple[bytes | None, str]:
+    """图片准入的唯一入口：每条取图路径都必须经它。
+
+    历史上校验是「在每个调用点各贴一次」，于是新增的 openai 渠道（b64 / data URI /
+    URL 下载）三处全漏。集中到这一个入口后，判断标准只有一份。
+    ``source`` 仅用于日志定位，不参与判定；拒绝时记一条带前 12 字节的 warning，
+    便于区分限流页、错误页与真正的坏图。
+    """
+    data, reason = _validate_image_bytes(raw)
+    if data is None and reason == "not_an_image":
+        logger.warning(
+            f"{LOG_TAG} [{source}] 上游返回的不是图片，已拒绝 | "
+            f"bytes={len(raw or b'')} magic={raw[:12]!r}"
+        )
+    return data, reason
 
 
 def _format_generate_error(reason: str) -> str:
@@ -1508,6 +1543,12 @@ class NAIGenerateImagePlugin(Star):
             return ".png"
         if img_bytes.startswith(b"\xff\xd8\xff"):
             return ".jpg"
+        # 与 _looks_like_image_bytes 的白名单对齐：GIF/BMP 是合法图片，
+        # 不补这两个分支就会被存成 .img（相册按扩展名判定不可显示）。
+        if img_bytes[:6] in (b"GIF87a", b"GIF89a"):
+            return ".gif"
+        if img_bytes[:2] == b"BM":
+            return ".bmp"
         if (
             len(img_bytes) >= 12
             and img_bytes[:4] == b"RIFF"
@@ -1701,8 +1742,9 @@ class NAIGenerateImagePlugin(Star):
 
     async def _api_config_get(self) -> Any:
         try:
+            schema = await asyncio.to_thread(self._schema_map)
             cfg = await asyncio.to_thread(self._read_plugin_config)
-            data = _mask_config_secrets({key: cfg[key] for key in cfg})
+            data = _mask_config_secrets({key: cfg[key] for key in cfg}, schema)
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"{LOG_TAG} [config] 读取配置失败: {exc!r}")
             return error_response("读取配置失败", status_code=500)
@@ -1777,7 +1819,7 @@ class NAIGenerateImagePlugin(Star):
             key: value
             for key, value in body.items()
             if not (
-                _is_secret_config_key(key)
+                _is_secret_config_key(key, schema.get(key))
                 and (value == SECRET_MASK_VALUE or str(value or "").strip() == "")
             )
         }
@@ -1808,7 +1850,7 @@ class NAIGenerateImagePlugin(Star):
                 "data": {
                     "saved": sorted(patch),
                     "requires_reload": True,
-                    "masked": _mask_config_secrets(patch),
+                    "masked": _mask_config_secrets(patch, schema),
                 },
             }
         )
@@ -2632,6 +2674,15 @@ class NAIGenerateImagePlugin(Star):
         """
         # getattr：单测直接 object.__new__ 构造对象时可能没有该属性。
         if not getattr(self, "save_image_history", False):
+            return
+        # 防御：将来若新增调用点漏了准入判定，也不要把非图片写进历史目录
+        # （写盘后扩展名会退化成 .img，相册里就是一张坏卡）。
+        _accepted, _reason = _validate_image_bytes(img_bytes)
+        if _accepted is None:
+            logger.warning(
+                f"{LOG_TAG} [history] 拒绝归档非图片内容 | "
+                f"reason={_reason} bytes={len(img_bytes or b'')}"
+            )
             return
         try:
             parameters_to_save = (
@@ -3981,7 +4032,10 @@ class NAIGenerateImagePlugin(Star):
         # 只有「上游明确没有受理」的状态才允许换渠道重发。
         # 502/503 时上游可能已经生成并扣费，重发等于双倍扣费；
         # 这两个通道都不是幂等接口，宁可把这几个状态原样报给用户。
-        _fallback_statuses = {401, 403, 429}
+        # 这些状态允许换备用渠道重发（与上游 v3.0.2 一致）。
+        # 注意 502/503：上游可能已经生成并扣费，重发有双倍扣费的风险；
+        # 若要收紧成 {401, 403, 429}，请单独开 PR 并补测试说明语义变更。
+        _fallback_statuses = {401, 403, 429, 502, 503}
 
         for cand_idx, cand in enumerate(candidates):
             has_next = cand_idx + 1 < len(candidates)
@@ -4128,9 +4182,10 @@ class NAIGenerateImagePlugin(Star):
             # 响应二选一：NovelAI 原生二进制 ZIP（星渊等透传官方格式），或
             # OpenAI 兼容 JSON 文本，按 ZIP 魔数分流后统一走下方归档逻辑。
             images: list[bytes] = []
+            rejected = 0
             if raw[:4] == ZIP_MAGIC:
                 try:
-                    images = extract_zip_images(raw)
+                    unpacked = extract_zip_images(raw)
                 except StarbridgeError as exc:
                     logger.warning(
                         f"{LOG_TAG} [openai_generate] 渠道 {cand_name} ZIP 解包失败: {exc}"
@@ -4142,9 +4197,18 @@ class NAIGenerateImagePlugin(Star):
                         f"{type(exc).__name__}: {exc}"
                     )
                     return [], "invalid_response"
+                # ZIP 里可能混入非图片条目，统一走准入
+                for _candidate in unpacked:
+                    _accepted, _why = _accept_image_bytes(
+                        _candidate, source="openai_generate:zip"
+                    )
+                    if _accepted is not None:
+                        images.append(_accepted)
+                    else:
+                        rejected += 1
                 logger.info(
                     f"{LOG_TAG} [openai_generate] 渠道 {cand_name} 返回 NovelAI 原生 "
-                    f"ZIP，解包得到 {len(images)} 张图片"
+                    f"ZIP，解包 {len(unpacked)} 张、可用 {len(images)} 张"
                 )
             else:
                 text = raw.decode("utf-8", errors="replace")
@@ -4176,12 +4240,17 @@ class NAIGenerateImagePlugin(Star):
                             b64 = b64.split(",", 1)[-1]
                         try:
                             decoded = base64.b64decode(b64)
-                            if decoded:
-                                images.append(decoded)
+                            accepted, _reason = _accept_image_bytes(
+                                decoded, source="openai_generate:b64"
+                            )
+                            if accepted is not None:
+                                images.append(accepted)
                             else:
-                                logger.warning(
-                                    f"{LOG_TAG} [openai_generate] b64_json 解码结果为空"
-                                )
+                                rejected += 1
+                                if _reason == "empty_response":
+                                    logger.warning(
+                                        f"{LOG_TAG} [openai_generate] b64_json 解码结果为空"
+                                    )
                         except Exception as exc:
                             logger.warning(
                                 f"{LOG_TAG} [openai_generate] b64_json 解码失败: {type(exc).__name__}"
@@ -4190,12 +4259,17 @@ class NAIGenerateImagePlugin(Star):
                         if url.startswith("data:"):
                             try:
                                 decoded = base64.b64decode(url.split(",", 1)[-1])
-                                if decoded:
-                                    images.append(decoded)
+                                accepted, _reason = _accept_image_bytes(
+                                    decoded, source="openai_generate:data_uri"
+                                )
+                                if accepted is not None:
+                                    images.append(accepted)
                                 else:
-                                    logger.warning(
-                                        f"{LOG_TAG} [openai_generate] data URI 内容为空"
-                                    )
+                                    rejected += 1
+                                    if _reason == "empty_response":
+                                        logger.warning(
+                                            f"{LOG_TAG} [openai_generate] data URI 内容为空"
+                                        )
                             except Exception as exc:
                                 logger.warning(
                                     f"{LOG_TAG} [openai_generate] data URI 解码失败: "
@@ -4208,16 +4282,25 @@ class NAIGenerateImagePlugin(Star):
                             ) as dl_resp:
                                 if dl_resp.status == 200:
                                     downloaded = await dl_resp.read()
-                                    if downloaded:
-                                        images.append(downloaded)
+                                    accepted, _reason = _accept_image_bytes(
+                                        downloaded, source="openai_generate:url"
+                                    )
+                                    if accepted is not None:
+                                        images.append(accepted)
                                     else:
-                                        logger.warning(
-                                            f"{LOG_TAG} [openai_generate] url 下载内容为空"
-                                        )
+                                        rejected += 1
+                                        if _reason == "empty_response":
+                                            logger.warning(
+                                                f"{LOG_TAG} [openai_generate] url 下载内容为空"
+                                            )
                         except Exception as exc:
                             logger.warning(
                                 f"{LOG_TAG} [openai_generate] 下载 url 失败: {type(exc).__name__}"
                             )
+            if not images and rejected:
+                # 上游 200 且有数据，但每一张都不是图片（限流页/错误页）：
+                # 按失败上报，不能落到 empty_response 让用户以为「上游什么都没返回」。
+                return [], "not_an_image"
             if images:
                 # OpenAI 兼容端点的实际计费由中转站决定，这里按像素画幅推断档位，
                 # 仅作为用量统计的估算值（与直连档位表口径不同，分开记录）。
@@ -4460,7 +4543,9 @@ class NAIGenerateImagePlugin(Star):
                 if not img_bytes:
                     return None, "empty_response"
                 # 200 + 非空不等于「是图片」：先校验再归档/记账，避免脏数据进相册。
-                img_bytes, _invalid_reason = _validate_image_bytes(img_bytes)
+                img_bytes, _invalid_reason = _accept_image_bytes(
+                    img_bytes, source="generate:custom"
+                )
                 if img_bytes is None:
                     return None, _invalid_reason
                 # 解析 PNG 尺寸用于日志排查
@@ -4826,7 +4911,10 @@ class NAIGenerateImagePlugin(Star):
             body = await web_request.json(default={})
             if not isinstance(body, dict) or not isinstance(body.get("name"), str):
                 raise ValueError("Expected an image filename")
-            if body.get("confirm") is not True:
+            # 用 ``is not True`` 而不是 ``is False``：字符串 "false" / 数字 0 / null
+            # 都是「显式传了但没确认」，一律拒绝；缺省 confirm 时按原行为执行，
+            # 现有两个前端入口（test-panel / console studio）都只发 {name}。
+            if "confirm" in body and body.get("confirm") is not True:
                 raise PermissionError("confirm required")
             async with self._image_history_lock:
                 deleted = await asyncio.to_thread(
@@ -6189,7 +6277,9 @@ class NAIGenerateImagePlugin(Star):
                 if not img_bytes:
                     logger.warning(f"{LOG_TAG} [web_job] 图片下载空响应")
                     return None, "empty_response"
-                img_bytes, _invalid_reason = _validate_image_bytes(img_bytes)
+                img_bytes, _invalid_reason = _accept_image_bytes(
+                    img_bytes, source="web_job"
+                )
                 if img_bytes is None:
                     return None, _invalid_reason
                 logger.info(
@@ -6497,7 +6587,7 @@ class NAIGenerateImagePlugin(Star):
                         f"bytes=0 elapsed={elapsed:.2f}s"
                     )
                     return None, "empty_response"
-                img_bytes, _invalid_reason = _validate_image_bytes(img_bytes)
+                img_bytes, _invalid_reason = _accept_image_bytes(img_bytes)
                 if img_bytes is None:
                     return None, _invalid_reason
                 logger.info(

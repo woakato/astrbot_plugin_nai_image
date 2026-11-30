@@ -135,3 +135,108 @@ def test_thumb_key_stable_for_same_inputs(tmp_path, digest):
     assert key == thumbs.thumb_key(7, "x.png", 1, 2, 320)
     assert len(key) == 32
     assert digest is None or digest
+
+
+# ---------------------------------------------------------------- 数据源唯一键 / 启用
+
+def _legacy_sources_db(db_path):
+    """造一个 v3 时代的库：sources.name 唯一，且存在两行同 root。"""
+    conn = dbmod.open_db(db_path)
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("DROP TABLE sources")
+    conn.execute(
+        "CREATE TABLE sources ("
+        " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        " name TEXT NOT NULL UNIQUE,"
+        " root TEXT NOT NULL,"
+        " adapter TEXT NOT NULL,"
+        " enabled INTEGER NOT NULL DEFAULT 1,"
+        " last_scan REAL NOT NULL DEFAULT 0)"
+    )
+    conn.execute(
+        "INSERT INTO sources (name, root, adapter) VALUES "
+        "('A', '/x', 'directory'), ('B', '/x', 'directory')"
+    )
+    conn.execute(
+        "INSERT INTO images (source_id, rel_path, mtime_ns, size, created_at) "
+        "VALUES (1, 'a.png', 1, 1, 1), (2, 'b.png', 1, 1, 1)"
+    )
+    conn.execute("UPDATE meta SET value = '3' WHERE key = 'schema_version'")
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.close()
+
+
+def test_sources_unique_key_is_root(tmp_path):
+    """root 是唯一键：同 root 不同 name 收敛成一行，同名不同 root 保留两行。"""
+    conn = dbmod.open_db(tmp_path / "index.db")
+    first = dbmod.upsert_source(conn, "photos", "/a/photos", "directory")
+    again = dbmod.upsert_source(conn, "photos-renamed", "/a/photos", "directory")
+    assert again == first
+    other = dbmod.upsert_source(conn, "photos", "/b/photos", "directory")
+    assert other != first
+
+    rows = dbmod.list_sources(conn)
+    assert len(rows) == 2
+    assert {row["root"] for row in rows} == {"/a/photos", "/b/photos"}
+    assert [row["name"] for row in rows if row["root"] == "/a/photos"] == [
+        "photos-renamed"
+    ]
+    conn.close()
+
+
+def test_migrates_legacy_sources_to_unique_root(tmp_path):
+    """v3 老库迁移：合并同 root 行、images 行不丢且 source_id 重映射。"""
+    db_path = tmp_path / "legacy.db"
+    _legacy_sources_db(db_path)
+
+    conn = dbmod.open_db(db_path)
+    sources = dbmod.list_sources(conn)
+    assert len(sources) == 1
+    assert sources[0]["root"] == "/x"
+    assert dbmod.get_meta(conn, "schema_version") == "4"
+
+    rows = conn.execute(
+        "SELECT id, source_id, rel_path FROM images ORDER BY id"
+    ).fetchall()
+    assert [row["rel_path"] for row in rows] == ["a.png", "b.png"]
+    assert {row["source_id"] for row in rows} == {sources[0]["id"]}
+    conn.close()
+
+
+def test_sync_sources_disables_sources_outside_config(tmp_path):
+    """配置里删掉的源置 enabled=0 且保留索引；加回来则恢复，不新增行。"""
+    conn = dbmod.open_db(tmp_path / "index.db")
+    dbmod.sync_sources(
+        conn, [("A", "/a", "directory"), ("B", "/b", "directory")]
+    )
+    assert {row["root"] for row in dbmod.list_enabled_sources(conn)} == {"/a", "/b"}
+
+    result = dbmod.sync_sources(conn, [("A", "/a", "directory")])
+    assert result["disabled"] == 1
+    assert {row["root"] for row in dbmod.list_enabled_sources(conn)} == {"/a"}
+    # 停用不等于删除：全量列表里仍在
+    assert {row["root"] for row in dbmod.list_sources(conn)} == {"/a", "/b"}
+
+    dbmod.sync_sources(
+        conn, [("A", "/a", "directory"), ("B", "/b", "directory")]
+    )
+    assert {row["root"] for row in dbmod.list_enabled_sources(conn)} == {"/a", "/b"}
+    assert len(dbmod.list_sources(conn)) == 2
+    conn.close()
+
+
+def test_desired_sources_follows_config(tmp_path):
+    """_desired_sources 必须按开关与 extra_dirs 现算，而不是只增不减。"""
+    from gallery_app.component import GalleryComponent
+
+    comp = object.__new__(GalleryComponent)
+    comp.config = {"enable_nai_source": False, "extra_dirs": str(tmp_path / "one")}
+    desired = comp._desired_sources()
+    assert desired == [("one", str(tmp_path / "one"), "directory")]
+
+    comp.config = {
+        "enable_nai_source": True,
+        "nai_history_dir": str(tmp_path / "nai"),
+        "extra_dirs": "",
+    }
+    assert comp._desired_sources() == [("NAI 生图", str(tmp_path / "nai"), "nai")]

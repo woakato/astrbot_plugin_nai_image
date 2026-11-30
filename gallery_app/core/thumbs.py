@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import uuid
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -104,7 +105,9 @@ def ensure_thumb(
         return out
 
     cache_dir.mkdir(parents=True, exist_ok=True)
-    tmp = cache_dir / f".{key}.{os.getpid()}.tmp"
+    # 临时名必须带随机串：同进程并发请求同一个未缓存 key 时，只用 pid 会撞名，
+    # 先完成的一方 replace 走文件后，后一方再 replace 就抛 FileNotFoundError（前端 404）。
+    tmp = cache_dir / f".{key}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
     try:
         with Image.open(src) as im:
             # draft 让 JPEG 解码器直接按 1/2、1/4、1/8 出图，省掉一次大图解码。

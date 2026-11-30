@@ -102,24 +102,34 @@ class GalleryComponent:
             base = Path("data/plugin_data")
         return base / "astrbot_plugin_nai_image" / "image_history"
 
+    def _desired_sources(self) -> list[tuple[str, str, str]]:
+        """按当前配置算出「应当存在且启用」的数据源。"""
+        desired: list[tuple[str, str, str]] = []
+        if bool(self.config.get("enable_nai_source", True)):
+            desired.append(("NAI 生图", str(self._resolve_nai_dir()), "nai"))
+        raw = self.config.get("extra_dirs") or ""
+        if isinstance(raw, str):
+            lines = [line.strip() for line in raw.splitlines()]
+        elif isinstance(raw, (list, tuple)):
+            lines = [str(item).strip() for item in raw]
+        else:
+            lines = []
+        for index, line in enumerate(lines):
+            if not line or not Path(line).is_absolute():
+                continue
+            path = Path(line)
+            name = path.name or f"目录 {index + 1}"
+            desired.append((name, str(path), "directory"))
+        return desired
+
     def _register_sources(self) -> None:
         with self._db_lock:
-            if bool(self.config.get("enable_nai_source", True)):
-                root = self._resolve_nai_dir()
-                dbmod.upsert_source(self._conn, "NAI 生图", str(root), "nai")
-            raw = self.config.get("extra_dirs") or ""
-            if isinstance(raw, str):
-                lines = [line.strip() for line in raw.splitlines()]
-            elif isinstance(raw, (list, tuple)):
-                lines = [str(item).strip() for item in raw]
-            else:
-                lines = []
-            for index, line in enumerate(lines):
-                if not line or not Path(line).is_absolute():
-                    continue
-                path = Path(line)
-                name = path.name or f"目录 {index + 1}"
-                dbmod.upsert_source(self._conn, name, str(path), "directory")
+            result = dbmod.sync_sources(self._conn, self._desired_sources())
+        if result["disabled"]:
+            logger.info(
+                f"{LOG_TAG} 已停用 {result['disabled']} 个不在配置里的数据源"
+                "（索引保留，重新启用即恢复）"
+            )
 
     # ------------------------------------------------------------ Web API
 
@@ -280,7 +290,7 @@ class GalleryComponent:
         if not ids:
             return error_response("ids 无效", status_code=400)
         removed = await self._db(dbmod.soft_delete, self._conn, ids)
-        logger.info(f"{LOG_TAG} [gallery] 移入回收站 requested={len(ids)} removed={removed}")
+        logger.info(f"{LOG_TAG} 移入回收站 requested={len(ids)} removed={removed}")
         return json_response(
             {
                 "status": "ok",
@@ -299,7 +309,7 @@ class GalleryComponent:
         if not ids:
             return error_response("ids 无效", status_code=400)
         restored = await self._db(dbmod.restore, self._conn, ids)
-        logger.info(f"{LOG_TAG} [gallery] 从回收站恢复 requested={len(ids)} restored={restored}")
+        logger.info(f"{LOG_TAG} 从回收站恢复 requested={len(ids)} restored={restored}")
         return json_response(
             {
                 "status": "ok",
@@ -524,7 +534,7 @@ class GalleryComponent:
         self._scan_state = {"running": True, "last": self._scan_state.get("last", {})}
         results: dict[str, Any] = {}
         try:
-            items = await self._db(dbmod.list_sources, self._conn)
+            items = await self._db(dbmod.list_enabled_sources, self._conn)
             for source in items:
                 try:
                     result = await asyncio.to_thread(self._scan_one, source)
@@ -570,7 +580,8 @@ class GalleryComponent:
         if self._conn is None:
             return None
         target = Path(path)
-        items = await self._db(dbmod.list_sources, self._conn)
+        # 只匹配启用的源：关掉某个数据源后，新图不该再进相册（与扫描口径一致）。
+        items = await self._db(dbmod.list_enabled_sources, self._conn)
         source = self._source_containing(items, target)
         if source is None:
             return {"indexed": False, "reason": "not_in_source", "path": str(target)}
