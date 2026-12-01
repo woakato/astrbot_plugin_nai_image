@@ -93,6 +93,7 @@ else:
         parse_image_command,
         strip_image_command_prefix,
     )
+    from companion_api import NAIImageCompanionExtensionAPI
     from gallery_service import (
         delete_gallery_image,
         list_gallery_images,
@@ -1154,6 +1155,8 @@ class NAIGenerateImagePlugin(Star):
             self.upstream_billing_sync_interval = 10
         self._upstream_billing_task: asyncio.Task | None = None
         self._upstream_billing_last_error = ""
+        self._companion_cleanup_task: asyncio.Task | None = None
+        self._companion_cleanup_interval_seconds: int = 6 * 3600
         self.openai_active_channel: str = (
             str(config.get("openai_active_channel") or "primary").strip().casefold()
         )
@@ -1327,8 +1330,13 @@ class NAIGenerateImagePlugin(Star):
         ):
             self.companion_prompt_format = "自然语言模式（en）"
         try:
+            _raw_retention = config.get("companion_image_retention_days")
             self.companion_image_retention_days: int = max(
-                0, min(3650, int(config.get("companion_image_retention_days") or 30))
+                0,
+                min(
+                    3650,
+                    30 if _raw_retention in (None, "") else int(_raw_retention),
+                ),
             )
         except (TypeError, ValueError):
             self.companion_image_retention_days = 30
@@ -2560,6 +2568,30 @@ class NAIGenerateImagePlugin(Star):
                 logger.warning(f"{LOG_TAG} [billing] 余额同步异常: {exc!r}")
             await asyncio.sleep(interval)
 
+    async def _companion_maintenance_loop(self) -> None:
+        """定时清理超期的陪伴直连临时图片，避免 companion_images 目录无限堆积。"""
+
+        interval = max(
+            60,
+            int(getattr(self, "_companion_cleanup_interval_seconds", 6 * 3600) or 6 * 3600),
+        )
+        logger.info(
+            f"{LOG_TAG} [companion] 定时清理任务启动 | "
+            f"retention={self.companion_image_retention_days}d interval={interval}s"
+        )
+        while True:
+            try:
+                result = await self.extension_api.maintenance(None)
+                if isinstance(result, dict) and result.get("removed_files", 0) > 0:
+                    logger.info(
+                        f"{LOG_TAG} [companion] 定时清理完成 | {result.get('note', '')}"
+                    )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning(f"{LOG_TAG} [companion] 定时清理异常: {exc!r}")
+            await asyncio.sleep(interval)
+
     async def _usage_stats_payload(self, days: int = 30) -> dict[str, Any]:
         """构造用量统计快照（聊天指令与面板图表共用）。"""
 
@@ -2843,10 +2875,21 @@ class NAIGenerateImagePlugin(Star):
                     "需要传统 GET 直连模式、已配置 image_gen_key 且开启用量统计"
                 )
 
+        # 8) 陪伴直连临时图片定时清理：避免下游未主动调用 maintenance() 时目录无限堆积。
+        if self.enable_companion_link and self.companion_image_retention_days > 0:
+            if (
+                self._companion_cleanup_task is None
+                or self._companion_cleanup_task.done()
+            ):
+                self._companion_cleanup_task = asyncio.create_task(
+                    self._companion_maintenance_loop()
+                )
+
         logger.info(
             f"{LOG_TAG} [initialize] 阶段完成 | token={'OK' if self.image_gen_key else 'MISSING'} | "
             f"proxy={'UP' if self.proxy_runner else ('OFF' if not self.enable_proxy else 'DOWN')} | "
             f"billing_sync={'ON' if self._upstream_billing_task else 'OFF'} | "
+            f"companion_cleanup={'ON' if self._companion_cleanup_task else 'OFF'} | "
             f"trial_key={'OK' if self._trial_key else 'N/A'} "
             f"trial_used={self._trial_usage_count}/{TRIAL_MAX_USES}"
         )
@@ -2865,6 +2908,15 @@ class NAIGenerateImagePlugin(Star):
             except Exception as e:
                 logger.warning(f"{LOG_TAG} [terminate] 停止余额同步任务异常: {e!r}")
             self._upstream_billing_task = None
+        if getattr(self, "_companion_cleanup_task", None) is not None:
+            self._companion_cleanup_task.cancel()
+            try:
+                await self._companion_cleanup_task
+            except asyncio.CancelledError:
+                pass
+            except Exception as e:
+                logger.warning(f"{LOG_TAG} [terminate] 停止陪伴图片清理任务异常: {e!r}")
+            self._companion_cleanup_task = None
         try:
             await self._stop_proxy_server()
         except Exception as e:
@@ -3237,6 +3289,11 @@ class NAIGenerateImagePlugin(Star):
         characters: Sequence[tuple[str, float, float]] | None = None,
         channel: str | None = None,
         allow_fallback_references: bool = True,
+        mask_image_path: str | None = None,
+        mask_image_bytes: bytes | None = None,
+        invert_mask_alpha: bool = False,
+        source: str | None = None,
+        workflow_kind: str | None = None,
     ) -> tuple[list[bytes], str]:
         """官方 /ai/ 协议生图（文生图 / 图生图 / 参考图 / 图片处理），支持主备渠道切换。"""
         import json
@@ -3342,15 +3399,34 @@ class NAIGenerateImagePlugin(Star):
             )
             ref_bytes_list = ref_bytes_list[:OPENAI_MAX_REFERENCE_IMAGES]
 
-        # img2img 要求源图与目标尺寸严格一致，否则上游直接拒绝，且数组仅以
+        mask_raw: bytes | None = (
+            bytes(mask_image_bytes)
+            if isinstance(mask_image_bytes, (bytes, bytearray)) and mask_image_bytes
+            else None
+        )
+        if mask_raw is None and mask_image_path:
+            _mask_text = str(mask_image_path).strip()
+            if _mask_text:
+                try:
+                    _mask_file = Path(_mask_text)
+                    if _mask_file.is_file():
+                        mask_raw = await asyncio.to_thread(_mask_file.read_bytes)
+                except Exception as exc:
+                    logger.warning(
+                        f"{LOG_TAG} [openai_generate] 读取蒙版图失败: "
+                        f"{type(exc).__name__}: {exc}"
+                    )
+
+        # img2img / infill 要求源图与目标尺寸严格一致，否则上游直接拒绝，且数组仅以
         # 第一张作为主输入图（§5.3）；vibe / director 不强制比例，但上游适配
         # 器同样按 §10 契约校验参考图（最大边 1920、面积 3686400），超限会报
         # "image dimensions exceed the maximum allowed size"，因此超限图片先
         # 等比缩小（不放大、不重编码合规图）。
-        is_edit = bool(ref_bytes_list) and ref_mode == "img2img" and not is_director
+        is_infill = bool(mask_raw and ref_bytes_list and not is_director)
+        is_edit = bool(ref_bytes_list) and (ref_mode == "img2img" or is_infill) and not is_director
         if is_edit and len(ref_bytes_list) > 1:
             logger.info(
-                f"{LOG_TAG} [openai_generate] img2img 仅支持单张主输入图，"
+                f"{LOG_TAG} [openai_generate] {'infill' if is_infill else 'img2img'} 仅支持单张主输入图，"
                 f"已忽略多余 {len(ref_bytes_list) - 1} 张参考图"
             )
             ref_bytes_list = ref_bytes_list[:1]
@@ -3543,9 +3619,23 @@ class NAIGenerateImagePlugin(Star):
         if model:
             payload["model"] = model
 
+        mask_b64 = ""
+        if is_infill and mask_raw is not None:
+            mask_b64 = "data:image/png;base64," + base64.b64encode(mask_raw).decode()
+
         if is_director:
             payload["action"] = director_action
             parameters = {"image": image_b64, "width": target_w, "height": target_h}
+        elif is_infill:
+            payload["action"] = "infill"
+            payload["image"] = image_b64
+            payload["mask"] = mask_b64
+            if invert_mask_alpha:
+                payload["invert_mask_alpha"] = True
+            if _scalar_strength is not None:
+                parameters["strength"] = _scalar_strength
+            if noise is not None:
+                parameters["noise"] = max(0.0, min(1.0, float(noise)))
         elif is_edit:
             payload["action"] = "img2img"
             payload["image"] = image_b64
@@ -3613,6 +3703,8 @@ class NAIGenerateImagePlugin(Star):
 
         if is_director:
             mode_desc = f"director/{director_action}"
+        elif is_infill:
+            mode_desc = "infill"
         elif is_edit:
             mode_desc = "img2img"
         elif ref_uris and ref_mode == "director":
@@ -3625,7 +3717,11 @@ class NAIGenerateImagePlugin(Star):
         requested_count = base_payload["n"]
         last_reason = "openai_not_configured"
         vibe_will_charge = bool(
-            ref_uris and ref_mode == "vibe" and not is_director and not is_edit
+            ref_uris
+            and ref_mode == "vibe"
+            and not is_director
+            and not is_edit
+            and not is_infill
         )
         _fallback_statuses = {401, 403, 429, 502, 503}
 
@@ -3892,6 +3988,8 @@ class NAIGenerateImagePlugin(Star):
                 if ref_uris:
                     if is_director:
                         reference_mode_label = f"director-tools/{director_action}"
+                    elif is_infill:
+                        reference_mode_label = "infill"
                     elif is_edit:
                         reference_mode_label = "img2img"
                     else:
@@ -3900,6 +3998,10 @@ class NAIGenerateImagePlugin(Star):
                     generation_parameters["reference_count"] = len(ref_uris)
                     if not is_director:
                         generation_parameters["reference_strengths"] = ref_strength_values
+                if source and str(source).strip():
+                    generation_parameters["source"] = str(source).strip()[:40]
+                if workflow_kind and str(workflow_kind).strip():
+                    generation_parameters["workflow_kind"] = str(workflow_kind).strip()[:40]
                 if char_entries:
                     generation_parameters["characters"] = [
                         {"prompt": c_prompt, "x": c_x, "y": c_y}
@@ -4393,6 +4495,12 @@ class NAIGenerateImagePlugin(Star):
             if not isinstance(raw_query, str):
                 raise ValueError("Expected a string query")
             query = raw_query.strip()[:120]
+            raw_source = body.get("source", "")
+            if raw_source is None:
+                raw_source = ""
+            if not isinstance(raw_source, str):
+                raise ValueError("Expected a string source")
+            source = raw_source.strip().casefold()[:40]
         except (TypeError, ValueError, OverflowError):
             return error_response("画廊分页参数无效", status_code=400)
         try:
@@ -4402,6 +4510,7 @@ class NAIGenerateImagePlugin(Star):
                 offset,
                 limit,
                 query,
+                source,
             )
         except OSError as exc:
             logger.warning(f"{LOG_TAG} [gallery] Failed to list saved images: {exc!r}")
@@ -5810,6 +5919,8 @@ class NAIGenerateImagePlugin(Star):
         enable_template: bool | None = None,
         enable_translate: bool | str | None = None,
         apply_outfit: bool = True,
+        source: str | None = None,
+        workflow_kind: str | None = None,
     ) -> tuple[bytes | None, str]:
         """使用最终参数生成单张图片。
 
@@ -5928,6 +6039,10 @@ class NAIGenerateImagePlugin(Star):
             "nocache": 1,
             "noise_schedule": _noise,
         }
+        if source and str(source).strip():
+            generation_parameters["source"] = str(source).strip()[:40]
+        if workflow_kind and str(workflow_kind).strip():
+            generation_parameters["workflow_kind"] = str(workflow_kind).strip()[:40]
 
         # 直连通道固定为任务接口（/api/web/jobs）优先：支持 1-50 步、
         # 按「步数 × 画质」档位计价、失败退点；上游无该接口（404，自建

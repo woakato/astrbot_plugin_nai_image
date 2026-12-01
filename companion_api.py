@@ -21,8 +21,14 @@ from typing import TYPE_CHECKING, Any
 from astrbot.api import logger
 from astrbot.api.star import StarTools
 
-from .command_args import normalize_image_size, normalize_image_style
-from .prompt_processing import normalize_prompt
+if __package__:
+    from .command_args import normalize_image_size, normalize_image_style
+    from .prompt_processing import normalize_prompt
+    from .starbridge import MODEL_ALIASES
+else:
+    from command_args import normalize_image_size, normalize_image_style
+    from prompt_processing import normalize_prompt
+    from starbridge import MODEL_ALIASES
 
 if TYPE_CHECKING:
     from .main import NAIGenerateImagePlugin
@@ -73,6 +79,8 @@ _MAYBE_BILLED_MARKERS = ("可能计费", "可能已计费", "可能已扣费")
 # 陪伴请求中的主体/参考模式契约常量。
 _NON_CHARACTER_SUBJECT_MODES = frozenset({"scene_only", "edit_preserve"})
 _VALID_REFERENCE_MODES = frozenset({"img2img", "vibe", "director"})
+_VALID_NEGATIVE_MODES = frozenset({"merge", "replace"})
+_NEGATIVE_SPLIT_RE = re.compile(r"[,，\r\n]+")
 
 # 纯改图自动匹配原图比例的像素约束（保持在 NovelAI 标准计费面积上限内）。
 _EDIT_STANDARD_MAX_AREA = 1_048_576
@@ -84,6 +92,15 @@ _EXIF_ORIENTATION_TAG = 274
 _EXIF_TRANSPOSE_ORIENTATIONS = frozenset({5, 6, 7, 8})
 
 
+def _format_error(reason: str) -> str:
+    """延迟导入 main._format_generate_error，同时兼容包内导入与顶层脚本导入。"""
+    if __package__:
+        from .main import _format_generate_error
+    else:
+        from main import _format_generate_error
+    return _format_generate_error(reason)
+
+
 def _first_text(*values: Any) -> str:
     """返回第一个非空字符串，全部为空时返回空串。"""
     for value in values:
@@ -91,6 +108,82 @@ def _first_text(*values: Any) -> str:
         if text:
             return text
     return ""
+
+
+def merge_negative_prompts(*parts: Any) -> str:
+    """按逗号/换行拆分并去重合并多段负向提示词，保持首次出现顺序与原大小写。
+
+    对空白与大小写做归一化判重（保留 NovelAI 权重标记如 ``1.2::lowres::``），
+    避免陪伴侧追加负面词与 NAI 插件自身高质量负向模板重复堆叠。
+    """
+    seen: set[str] = set()
+    merged: list[str] = []
+    for part in parts:
+        if not isinstance(part, str):
+            continue
+        for token in _NEGATIVE_SPLIT_RE.split(part):
+            cleaned = token.strip()
+            if not cleaned:
+                continue
+            key = _WHITESPACE_RE.sub(" ", cleaned).casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(cleaned)
+    return ", ".join(merged)
+
+
+def resolve_companion_negative(
+    req: dict[str, Any],
+    *,
+    section_negative: str = "",
+    plugin_negative: str = "",
+) -> tuple[str | None, str, str]:
+    """按双端 ``negative_mode`` 契约解析传给底层生图的负向提示词。
+
+    契约规则：
+    - 未传 ``negative_mode`` 时默认 ``"replace"``（兼容旧版调用方）：有非空负面词时
+      覆盖插件默认值；均为空时传 ``None`` 沿用插件自身 ``self.negative``。
+    - ``negative_mode == "merge"``：将插件自身 ``self.negative`` 与请求/分节负向词
+      去重合并；若请求与分节均为空则传 ``None`` 原样沿用插件自身 ``self.negative``。
+    - 显式 ``negative_mode == "replace"``：使用请求/分节负向词替代插件默认值；
+      若显式传入空串 ``negative=""`` 且无分节负面词，传 ``""`` 清空插件默认负面词。
+
+    Returns:
+        ``(generator_negative_arg, effective_negative, effective_negative_mode)``。
+    """
+    raw_mode = req.get("negative_mode")
+    normalized_mode = str(raw_mode or "").strip().casefold()
+    mode_explicit = (
+        isinstance(raw_mode, str) and normalized_mode in _VALID_NEGATIVE_MODES
+    )
+    if not mode_explicit:
+        normalized_mode = "replace"
+
+    raw_negative = req.get("negative")
+    has_str_negative = isinstance(raw_negative, str)
+    req_neg = raw_negative.strip() if has_str_negative else ""
+    sec_neg = str(section_negative or "").strip()
+    plug_neg = str(plugin_negative or "").strip()
+
+    if normalized_mode == "merge":
+        extra = merge_negative_prompts(req_neg, sec_neg)
+        if extra:
+            combined = merge_negative_prompts(plug_neg, extra)
+            return combined, combined, "merge"
+        return None, plug_neg, "merge"
+
+    if mode_explicit:
+        if has_str_negative or sec_neg:
+            combined = merge_negative_prompts(req_neg, sec_neg)
+            return combined, combined, "replace"
+        return None, plug_neg, "replace"
+
+    # 旧调用方未传 negative_mode：保持原有覆盖语义与空串回退行为。
+    legacy = req_neg or sec_neg
+    if legacy:
+        return legacy, legacy, "replace"
+    return None, plug_neg, "replace"
 
 
 class NAIImageCompanionExtensionAPI:
@@ -135,6 +228,71 @@ class NAIImageCompanionExtensionAPI:
             return True, "ready"
         return False, "no_token"
 
+    def _active_model_name(self, override_model: str = "") -> str:
+        """返回当前模式生效的模型名（已展开常见别名，不含任何敏感信息）。"""
+        plugin = self._plugin
+        call_mode = str(getattr(plugin, "call_mode", "direct") or "direct")
+        raw = str(override_model or "").strip()
+        if not raw:
+            slot_model_fn = getattr(plugin, "_slot_model", None)
+            slot_model = slot_model_fn() if callable(slot_model_fn) else ""
+            raw = str(
+                slot_model
+                or (
+                    getattr(plugin, "openai_api_model", "")
+                    if call_mode == "openai"
+                    else getattr(plugin, "model", "")
+                )
+                or ""
+            ).strip()
+        return MODEL_ALIASES.get(raw, raw)
+
+    @staticmethod
+    def _is_v5_model(model: str) -> bool:
+        """判断模型是否属于 NovelAI V5 系列。"""
+        normalized = MODEL_ALIASES.get(str(model or "").strip(), str(model or "").strip())
+        return normalized.casefold().startswith("nai-diffusion-5-")
+
+    def _supported_reference_modes(self, model: str | None = None) -> list[str]:
+        """返回当前调用模式与生效模型支持的参考图模式列表。"""
+        plugin = self._plugin
+        call_mode = str(getattr(plugin, "call_mode", "direct") or "direct")
+        if call_mode != "openai":
+            return []
+        effective_model = self._active_model_name(model or "")
+        if self._is_v5_model(effective_model):
+            return ["director", "img2img"]
+        return ["vibe", "director", "img2img"]
+
+    def _configuration_warnings(self, model: str | None = None) -> list[str]:
+        """预检模型与参数组合的已知不兼容项，输出通俗中文修正建议。"""
+        plugin = self._plugin
+        call_mode = str(getattr(plugin, "call_mode", "direct") or "direct")
+        if call_mode != "openai":
+            return []
+        effective_model = self._active_model_name(model or "")
+        if not self._is_v5_model(effective_model):
+            return []
+        warnings: list[str] = []
+        ref_mode = str(
+            getattr(plugin, "openai_reference_mode", "vibe") or "vibe"
+        ).strip().casefold()
+        if ref_mode == "vibe":
+            warnings.append(
+                f"当前官方协议模型（{effective_model}）属于 NAI V5，暂不支持 Vibe 参考模式；"
+                "请在 NAI 生图设置中将「参考图使用模式」切换为「精准参考（director）」或「img2img」，"
+                "或改用 NAI V4.5 模型。"
+            )
+        noise_schedule = str(
+            getattr(plugin, "noise_schedule", "") or ""
+        ).strip().casefold()
+        if noise_schedule and noise_schedule != "karras":
+            warnings.append(
+                f"当前官方协议模型（{effective_model}）属于 NAI V5，仅支持 karras 噪声调度"
+                f"（当前为 {noise_schedule}），请在设置中调整为 karras。"
+            )
+        return warnings
+
     def status(self) -> dict[str, Any]:
         """返回插件直连状态快照，供陪伴插件面板与状态查询使用。"""
         plugin = self._plugin
@@ -146,23 +304,29 @@ class NAIImageCompanionExtensionAPI:
             if getattr(plugin, "_artist_slots_enabled", lambda: False)()
             else None
         )
+        default_model = slot_model or (
+            getattr(plugin, "openai_api_model", "")
+            if call_mode == "openai"
+            else getattr(plugin, "model", "")
+        )
+        cap = self.capability_status(None)
         return {
             "enabled": bool(getattr(plugin, "enable_companion_link", True)),
             "plugin": "astrbot_plugin_nai_image",
             "call_mode": call_mode,
             "api_profile": "starbridge" if call_mode == "openai" else "direct",
-            "default_model": slot_model
-            or (
-                getattr(plugin, "openai_api_model", "")
-                if call_mode == "openai"
-                else getattr(plugin, "model", "")
-            ),
+            "default_model": default_model,
             # token_configured 保持原有语义（直连 token）；OpenAI 兼容模式
             # 是否就绪看 credential_configured。
             "token_configured": bool(plugin.image_gen_key),
             "credential_configured": credential_configured,
             "credential_reason": credential_reason,
-            "operations": self.capability_status(None)["operations"],
+            "operations": cap["operations"],
+            "supported_reference_modes": cap.get("supported_reference_modes", []),
+            "v5_vibe_incompatible": bool(cap.get("v5_vibe_incompatible", False)),
+            "supports_infill": bool(cap.get("supports_infill", False)),
+            "supports_multi_char": bool(cap.get("supports_multi_char", False)),
+            "warnings": list(cap.get("warnings", ())),
             "base_url": plugin.base_url,
             "default_style": plugin.image_style,
             "artist_slot_name": str(slot.get("name", ""))
@@ -179,6 +343,27 @@ class NAIImageCompanionExtensionAPI:
             "proxy_port": plugin.proxy_port,
             "generation_count": self.generation_count,
             "last_generation": dict(self.last_generation),
+        }
+
+    def companion_v2_status(self) -> dict[str, Any]:
+        """返回符合 ``companion.provider-status.v1`` 的只读脱敏健康快照。"""
+        cap = self.capability_status(None)
+        call_mode = str(getattr(self._plugin, "call_mode", "direct") or "direct")
+        return {
+            "schema": "companion.provider-status.v1",
+            "plugin_id": "astrbot_plugin_nai_image",
+            "enabled": bool(cap.get("enabled", False)),
+            "runtime_ready": bool(cap.get("available", False)),
+            "reason": str(cap.get("reason", "")),
+            "call_mode": call_mode,
+            "operations": list(cap.get("operations", ())),
+            "supported_reference_modes": list(
+                cap.get("supported_reference_modes", ())
+            ),
+            "v5_vibe_incompatible": bool(cap.get("v5_vibe_incompatible", False)),
+            "supports_infill": bool(cap.get("supports_infill", False)),
+            "supports_multi_char": bool(cap.get("supports_multi_char", False)),
+            "warnings": list(cap.get("warnings", ())),
         }
 
     def capability_status(self, owner: Any) -> dict[str, Any]:
@@ -199,6 +384,11 @@ class NAIImageCompanionExtensionAPI:
                 "backup_external_note": "disabled",
                 "backends": {},
                 "operations": [],
+                "supported_reference_modes": [],
+                "v5_vibe_incompatible": False,
+                "supports_infill": False,
+                "supports_multi_char": False,
+                "warnings": [],
             }
         # 只做本地就绪检查，不探测上游：上游可达性探测每次约 1 秒以上，
         # 而陪伴插件会高频轮询本接口，预检会拖慢主动链路；真实失败会由
@@ -213,6 +403,19 @@ class NAIImageCompanionExtensionAPI:
             reason = "no_session"
         else:
             reason = "ready"
+        effective_model = self._active_model_name()
+        ref_mode = str(
+            getattr(plugin, "openai_reference_mode", "vibe") or "vibe"
+        ).strip().casefold()
+        v5_vibe_incompatible = (
+            call_mode == "openai"
+            and self._is_v5_model(effective_model)
+            and ref_mode == "vibe"
+        )
+        supported_ref_modes = (
+            self._supported_reference_modes(effective_model) if nai_ready else []
+        )
+        warnings = self._configuration_warnings(effective_model)
         return {
             "installed": True,
             "enabled": True,
@@ -230,13 +433,19 @@ class NAIImageCompanionExtensionAPI:
                 if nai_ready
                 else []
             ),
+            "supported_reference_modes": supported_ref_modes,
+            "v5_vibe_incompatible": v5_vibe_incompatible,
+            "supports_infill": bool(nai_ready and call_mode == "openai"),
+            "supports_multi_char": bool(nai_ready and call_mode == "openai"),
+            "warnings": warnings,
         }
 
     async def maintenance(self, owner: Any) -> dict[str, Any]:
         """清理超过保留天数的直连生图文件，返回清理数量。"""
         plugin = self._plugin
+        raw_retention = getattr(plugin, "companion_image_retention_days", 30)
         try:
-            retention = int(getattr(plugin, "companion_image_retention_days", 30) or 0)
+            retention = 30 if raw_retention in (None, "") else int(raw_retention)
         except (TypeError, ValueError):
             retention = 30
         if retention <= 0:
@@ -257,17 +466,26 @@ class NAIImageCompanionExtensionAPI:
 
     @staticmethod
     def _cleanup_expired_images(image_dir: Path, cutoff: float) -> int:
-        """同步遍历目录并删除早于 cuttoff 的直连生图文件。"""
+        """同步遍历目录并删除早于 cutoff 的直连生图文件与孤儿临时文件。"""
         if not image_dir.exists():
             return 0
         removed = 0
+        stale_tmp_cutoff = min(cutoff, time.time() - 3600)
         for path in image_dir.iterdir():
-            if not path.is_file() or not path.name.startswith("nai_"):
+            if not path.is_file() or path.is_symlink():
+                continue
+            name = path.name
+            is_managed_image = name.startswith("nai_")
+            is_stale_tmp = name.startswith(".nai_") and name.endswith(".tmp")
+            if not is_managed_image and not is_stale_tmp:
                 continue
             try:
-                if path.stat().st_mtime < cutoff:
+                mtime = path.stat().st_mtime
+                if is_managed_image and mtime < cutoff:
                     path.unlink(missing_ok=True)
                     removed += 1
+                elif is_stale_tmp and mtime < stale_tmp_cutoff:
+                    path.unlink(missing_ok=True)
             except FileNotFoundError:
                 continue
         return removed
@@ -308,6 +526,12 @@ class NAIImageCompanionExtensionAPI:
         reference_paths = self._resolve_reference_paths(req)
         reference_roles = self._resolve_reference_roles(req)
         strength = self._coerce_strength(req.get("strength"))
+        mask_path = _first_text(
+            req.get("mask_image_path"),
+            req.get("mask_path"),
+            req.get("edit_mask_path"),
+        )
+        is_mask_edit = workflow_kind.casefold() == "mask_edit" or bool(mask_path)
         subject_mode = _first_text(req.get("subject_mode")).casefold()
         is_pure_edit = self._is_pure_edit_request(
             workflow_kind=workflow_kind,
@@ -315,13 +539,19 @@ class NAIImageCompanionExtensionAPI:
             reference_roles=reference_roles,
             subject_mode=subject_mode,
         )
-        reference_mode_override = self._resolve_reference_mode_override(
-            req, is_pure_edit=is_pure_edit
+        reference_mode_override = (
+            "img2img"
+            if is_mask_edit
+            else self._resolve_reference_mode_override(req, is_pure_edit=is_pure_edit)
         )
-        allow_fallback_references = self._resolve_allow_fallback_references(
-            req,
-            subject_mode=subject_mode,
-            is_pure_edit=is_pure_edit,
+        allow_fallback_references = (
+            False
+            if is_mask_edit
+            else self._resolve_allow_fallback_references(
+                req,
+                subject_mode=subject_mode,
+                is_pure_edit=is_pure_edit,
+            )
         )
         preserve_source_style = self._resolve_preserve_source_style(
             req,
@@ -340,7 +570,44 @@ class NAIImageCompanionExtensionAPI:
         style = self._coerce_style(req.get("style"))
         explicit_size = _first_text(req.get("size"), req.get("ratio"))
         is_openai_mode = getattr(plugin, "call_mode", "direct") == "openai"
-        if is_openai_mode and reference_mode_override == "img2img" and reference_paths:
+
+        if is_mask_edit:
+            if not is_openai_mode:
+                note = "🚫 局部重绘（mask_edit/infill）仅支持官方协议接口模式，未发起生图。"
+                self._note_generation(
+                    workflow_kind, prompt_format, style, explicit_size or "", "", False, note
+                )
+                return {
+                    "handled": True,
+                    "backend": "NAI 生图",
+                    "image_path": "",
+                    "note": note,
+                    "reason": "unsupported_mask_edit_mode",
+                    "http_status": 400,
+                    "retryable": False,
+                    "metadata": {},
+                }
+            if not reference_paths or not mask_path or not Path(mask_path).is_file():
+                note = "🚫 局部重绘（mask_edit/infill）必须同时提供有效的原图与蒙版图，未发起生图。"
+                self._note_generation(
+                    workflow_kind, prompt_format, style, explicit_size or "", "", False, note
+                )
+                return {
+                    "handled": True,
+                    "backend": "NAI 生图",
+                    "image_path": "",
+                    "note": note,
+                    "reason": "missing_mask_image",
+                    "http_status": 400,
+                    "retryable": False,
+                    "metadata": {},
+                }
+
+        if (
+            is_openai_mode
+            and (reference_mode_override == "img2img" or is_mask_edit)
+            and reference_paths
+        ):
             wh_match = _WH_SIZE_RE.match(explicit_size) if explicit_size else None
             if wh_match:
                 req_w, req_h = int(wh_match.group(1)), int(wh_match.group(2))
@@ -380,16 +647,56 @@ class NAIImageCompanionExtensionAPI:
                 "retryable": False,
                 "metadata": {},
             }
+
+        negative, effective_negative, effective_negative_mode = (
+            resolve_companion_negative(
+                req,
+                section_negative=section_negative,
+                plugin_negative=str(getattr(plugin, "negative", "") or ""),
+            )
+        )
+
+        # V5 × Vibe 参考模式预检：在调用提示词预处理或上游计费接口前拦截并给出清晰中文指引。
+        requested_model = _first_text(req.get("model"))
+        if is_openai_mode and reference_paths and not is_mask_edit:
+            effective_ref_mode = (
+                reference_mode_override
+                or str(getattr(plugin, "openai_reference_mode", "vibe") or "vibe")
+            ).strip().casefold()
+            effective_model = self._active_model_name(requested_model)
+            if effective_ref_mode == "vibe" and self._is_v5_model(effective_model):
+                note = (
+                    f"🚫 NAI V5 模型（{effective_model}）暂不支持 Vibe 参考模式，"
+                    "未发起生图（不会扣费）。请在 NAI 生图设置中将「参考图使用模式」"
+                    "切换为「精准参考（director）」或「img2img」，"
+                    "或改用 NAI V4.5 模型。"
+                )
+                self._note_generation(
+                    workflow_kind, prompt_format, style, size, "", False, note
+                )
+                return {
+                    "handled": True,
+                    "backend": "NAI 生图",
+                    "image_path": "",
+                    "note": note,
+                    "reason": "reference_model_unsupported_v5_vibe",
+                    "http_status": 400,
+                    "retryable": False,
+                    "metadata": {
+                        "model": effective_model,
+                        "reference_mode": "vibe",
+                        "supported_reference_modes": ["director", "img2img"],
+                    },
+                }
+
         logger.info(
             f"{_LOG_TAG} 直连生图({prompt_format}) | kind={workflow_kind} "
             f"subject={subject_mode or 'default'} preserve_style={preserve_source_style} "
-            f"allow_fallback={allow_fallback_references} style={style} size={size} "
+            f"allow_fallback={allow_fallback_references} neg_mode={effective_negative_mode} "
+            f"style={style} size={size} "
             f"background={len(background)} prompt='{prepared_prompt[:60]}...'"
         )
 
-        negative = req.get("negative")
-        if not isinstance(negative, str) or not negative.strip():
-            negative = section_negative or None
         # Companion owns its subject and clothing; render settings stay in NAI.
         subject_options: dict[str, Any] = (
             {"enable_template": False, "apply_outfit": False}
@@ -400,15 +707,18 @@ class NAIImageCompanionExtensionAPI:
             # 跳过带作品/角色偏置的全局画风槽位或回退画师串。
             subject_options["custom_artists"] = ""
 
+        seed_override = self._coerce_seed(req.get("seed"))
+        characters_override = self._coerce_characters(req.get("characters"))
+
         try:
             if is_openai_mode:
                 # OpenAI/官方 /ai/ 协议模式：纯 edit_source 改图自动走 img2img，
-                # 其余按插件「参考图使用模式」（vibe/img2img/director）路由。
+                # 带蒙版时走原生 infill，其余按插件「参考图使用模式」路由。
                 if reference_paths:
                     logger.info(
                         f"{_LOG_TAG} 调用模式 OpenAI，携带 {len(reference_paths)} 张"
                         f"参考图 | kind={workflow_kind} "
-                        f"ref_mode={reference_mode_override or getattr(plugin, 'openai_reference_mode', 'vibe')} "
+                        f"ref_mode={'infill' if is_mask_edit else (reference_mode_override or getattr(plugin, 'openai_reference_mode', 'vibe'))} "
                         f"first={reference_paths[0][:160]} strength={strength}"
                     )
                 openai_prompt, _, _ = await plugin._prepare_openai_prompt(
@@ -419,11 +729,23 @@ class NAIImageCompanionExtensionAPI:
                     "reference_image_paths": reference_paths or None,
                     "strength": strength,
                     "negative": negative,
+                    "source": "companion",
+                    "workflow_kind": workflow_kind,
                 }
                 if reference_mode_override is not None:
                     openai_kwargs["reference_mode"] = reference_mode_override
                 if not allow_fallback_references:
                     openai_kwargs["allow_fallback_references"] = False
+                if requested_model:
+                    openai_kwargs["model"] = requested_model
+                if seed_override is not None:
+                    openai_kwargs["seed"] = seed_override
+                if characters_override:
+                    openai_kwargs["characters"] = characters_override
+                if is_mask_edit:
+                    openai_kwargs["mask_image_path"] = mask_path
+                    if req.get("invert_mask_alpha") is True:
+                        openai_kwargs["invert_mask_alpha"] = True
                 images, reason = await plugin._openai_generate(
                     openai_prompt,
                     size,
@@ -432,12 +754,19 @@ class NAIImageCompanionExtensionAPI:
                 img_bytes = images[0] if images else None
             else:
                 # 传统 GET 模式：文生图（nai.sta1n.cn）
+                direct_kwargs: dict[str, Any] = {
+                    "negative": negative,
+                    "source": "companion",
+                    "workflow_kind": workflow_kind,
+                    **subject_options,
+                }
+                if requested_model:
+                    direct_kwargs["model"] = requested_model
                 img_bytes, reason = await plugin._generate_one(
                     prepared_prompt,
                     style,
                     size,
-                    negative=negative,
-                    **subject_options,
+                    **direct_kwargs,
                 )
         except Exception as exc:
             logger.exception(
@@ -455,10 +784,8 @@ class NAIImageCompanionExtensionAPI:
             }
 
         if not img_bytes:
-            from .main import _format_generate_error
-
             err_reason, http_status, retryable = self._classify_generation_error(reason)
-            note = _format_generate_error(err_reason)
+            note = _format_error(err_reason)
             self._note_generation(
                 workflow_kind, prompt_format, style, size, "", False, note
             )
@@ -497,6 +824,8 @@ class NAIImageCompanionExtensionAPI:
             size=size,
             image_path=str(image_path),
             reference_path=reference_paths[0] if reference_paths else "",
+            effective_negative=effective_negative,
+            negative_mode=effective_negative_mode,
         )
         note = "生成完成"
         self._note_generation(
@@ -526,29 +855,37 @@ class NAIImageCompanionExtensionAPI:
             return {"ok": False, "message": "测试提示词为空"}
         endpoint_dict = endpoint if isinstance(endpoint, dict) else {}
         style = self._coerce_style(endpoint_dict.get("style"))
+        is_openai_mode = getattr(plugin, "call_mode", "direct") == "openai"
         size = self._coerce_size(
-            _first_text(endpoint_dict.get("size"), endpoint_dict.get("ratio"))
+            _first_text(endpoint_dict.get("size"), endpoint_dict.get("ratio")),
+            openai_mode=is_openai_mode,
         )
         try:
-            if getattr(plugin, "call_mode", "direct") == "openai":
+            if is_openai_mode:
                 openai_prompt, _, _ = await plugin._prepare_openai_prompt(
                     normalize_prompt(text), style
                 )
-                images, reason = await plugin._openai_generate(openai_prompt, size, n=1)
+                images, reason = await plugin._openai_generate(
+                    openai_prompt,
+                    size,
+                    n=1,
+                    source="companion",
+                    workflow_kind="endpoint_test",
+                )
                 img_bytes = images[0] if images else None
             else:
                 img_bytes, reason = await plugin._generate_one(
                     normalize_prompt(text),
                     style,
                     size,
+                    source="companion",
+                    workflow_kind="endpoint_test",
                 )
         except Exception as exc:
             logger.warning(f"{_LOG_TAG} 端点测试生图异常: {type(exc).__name__}: {exc}")
             return {"ok": False, "message": f"测试生图异常: {type(exc).__name__}"}
         if not img_bytes:
-            from .main import _format_generate_error
-
-            return {"ok": False, "message": _format_generate_error(reason)}
+            return {"ok": False, "message": _format_error(reason)}
         image_path = await self._save_companion_image(img_bytes)
         return {"ok": True, "image_path": str(image_path), "message": "测试生图成功"}
 
@@ -867,6 +1204,46 @@ class NAIImageCompanionExtensionAPI:
             return None
         return strength if 0 < strength <= 1 else None
 
+    @staticmethod
+    def _coerce_seed(value: Any) -> int | None:
+        """把陪伴请求里的随机种子归一化为非负整数；无效或负数返回 None。"""
+        if value in (None, "") or isinstance(value, bool):
+            return None
+        try:
+            seed = int(value)
+        except (TypeError, ValueError):
+            return None
+        return seed if seed >= 0 else None
+
+    @staticmethod
+    def _coerce_characters(value: Any) -> list[tuple[str, float, float]]:
+        """解析陪伴请求中的多角色坐标列表（最多 6 个）。"""
+        if not isinstance(value, (list, tuple)):
+            return []
+        entries: list[tuple[str, float, float]] = []
+        for item in value:
+            prompt_text = ""
+            x_val: Any = 0.5
+            y_val: Any = 0.5
+            if isinstance(item, dict):
+                prompt_text = str(item.get("prompt") or item.get("char_caption") or "").strip()
+                x_val = item.get("x", 0.5)
+                y_val = item.get("y", 0.5)
+            elif isinstance(item, (list, tuple)) and len(item) >= 3:
+                prompt_text = str(item[0] or "").strip()
+                x_val, y_val = item[1], item[2]
+            if not prompt_text:
+                continue
+            try:
+                fx = max(0.0, min(1.0, float(x_val)))
+                fy = max(0.0, min(1.0, float(y_val)))
+            except (TypeError, ValueError):
+                continue
+            entries.append((prompt_text, fx, fy))
+            if len(entries) >= 6:
+                break
+        return entries
+
     def _coerce_style(self, value: Any) -> str:
         """把陪伴风格值归一化为 NAI 风格键，未命中回退插件默认风格。"""
         plugin = self._plugin
@@ -900,6 +1277,10 @@ class NAIImageCompanionExtensionAPI:
             width = int(match.group(1))
             height = int(match.group(2))
             if width > 0 and height > 0:
+                if openai_mode:
+                    exact = self._coerce_edit_explicit_dimensions(width, height)
+                    if exact:
+                        return exact
                 base = (
                     "方图"
                     if abs(width - height) <= max(width, height) * 0.08
@@ -946,13 +1327,18 @@ class NAIImageCompanionExtensionAPI:
         size: str,
         image_path: str,
         reference_path: str = "",
+        effective_negative: str = "",
+        negative_mode: str = "replace",
     ) -> dict[str, Any]:
         """构造陪伴侧可读的结果元数据（与 image_companion 常用字段对齐）。"""
         return {
             "schema_version": 1,
+            "source": "companion",
             "session": session_key,
             "kind": workflow_kind,
             "prompt": prompt[:900],
+            "effective_negative": str(effective_negative or "")[:2000],
+            "negative_mode": negative_mode,
             "prompt_format": prompt_format,
             "style": style,
             "size": size,
