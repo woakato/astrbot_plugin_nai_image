@@ -44,6 +44,18 @@
     resetBtn: $("resetBtn"),
     tokenBadge: $("tokenBadge"),
     baseUrlBadge: $("baseUrlBadge"),
+    headerEndpointSub: $("headerEndpointSub"),
+    netModeLabel: $("netModeLabel"),
+    galleryCountBadge: $("galleryCountBadge"),
+    promptUcDrawer: $("promptUcDrawer"),
+    quickNegative: $("quickNegative"),
+    quickNegativeBadge: $("quickNegativeBadge"),
+    quickLoadDefaultNegative: $("quickLoadDefaultNegative"),
+    quickClearNegative: $("quickClearNegative"),
+    v5CompatNotice: $("v5CompatNotice"),
+    v5CompatNoticeText: $("v5CompatNoticeText"),
+    refDropZone: $("refDropZone"),
+    refModeHint: $("refModeHint"),
     resultMeta: $("resultMeta"),
     emptyState: $("emptyState"),
     loadingState: $("loadingState"),
@@ -100,11 +112,13 @@
     galleryPrompt: $("galleryPrompt"),
     galleryMetaList: $("galleryMetaList"),
     galleryApplyPrompt: $("galleryApplyPrompt"),
+    galleryUseAsRef: $("galleryUseAsRef"),
     galleryCopyPrompt: $("galleryCopyPrompt"),
     galleryDownload: $("galleryDownload"),
     galleryDelete: $("galleryDelete"),
     gallerySearch: $("gallerySearch"),
     gallerySearchClear: $("gallerySearchClear"),
+    gallerySourceFilter: $("gallerySourceFilter"),
     galleryBack: $("galleryBack"),
     galleryRefresh: $("galleryRefresh"),
     galleryClose: $("galleryClose"),
@@ -133,12 +147,14 @@
   let galleryTotal = 0;
   let galleryAllTotal = 0;
   let galleryQuery = "";
+  let gallerySource = "";
   let gallerySearchTimer = null;
   let galleryItems = [];
   let galleryIndex = -1;
   let galleryCurrentImage = null;
   let galleryRequest = 0;
   const GALLERY_PAGE_SIZE = 12;
+  let activeLightbox = null;
   // 点数用量统计：当前窗口天数与后端快照
   let usageDays = 7;
   let usageData = null;
@@ -149,8 +165,11 @@
   // 参考图默认权重（后端配置下发，新参考图卡片初始化用）
   let defaultVibeStrength = 0.6;
   let defaultDirectorStrength = 1;
-  // 当前调用格式："direct" | "openai"
+  // 当前调用格式："direct" | "openai"（未命中缓存时遵循后端 config.call_mode）
   let currentCallFormat = "direct";
+  let hasCachedCallFormat = false;
+  let hasCachedModel = false;
+  let hasCachedRefMode = false;
   // 面板当前选用的官方协议渠道："auto" | "primary" | "backup"
   let currentOpenaiChannel = "auto";
   let upstreamLabel = "官方协议接口";
@@ -167,6 +186,26 @@
   const DIRECT_MODEL_OPTIONS = [
     { value: "nai-diffusion-4-5-full", label: "V4.5 完整版 [4.5_FULL]" },
     { value: "nai-diffusion-5-full", label: "V5 完整版 [5.0_FULL]" },
+  ];
+  const DIRECT_SAMPLER_OPTIONS = [
+    { value: "k_dpmpp_2m_sde", label: "DPM++ 2M SDE" },
+    { value: "k_dpmpp_2m", label: "DPM++ 2M" },
+    { value: "k_dpmpp_sde", label: "DPM++ SDE" },
+    { value: "k_dpmpp_2s_ancestral", label: "DPM++ 2S Ancestral" },
+    { value: "k_euler_ancestral", label: "Euler Ancestral" },
+    { value: "k_euler", label: "Euler" },
+    { value: "ddim", label: "DDIM (仅 NAI 3)" },
+  ];
+  const OPENAI_SAMPLER_OPTIONS = [
+    { value: "k_dpmpp_2m_sde", label: "DPM++ 2M SDE" },
+    { value: "k_dpmpp_2m", label: "DPM++ 2M" },
+    { value: "k_dpmpp_sde", label: "DPM++ SDE" },
+    { value: "k_dpmpp_2s_ancestral", label: "DPM++ 2S Ancestral" },
+    { value: "k_euler_ancestral", label: "Euler Ancestral" },
+    { value: "k_euler", label: "Euler" },
+    { value: "k_dpm_2", label: "DPM 2" },
+    { value: "k_dpm_2_ancestral", label: "DPM 2 Ancestral" },
+    { value: "k_lms", label: "LMS" },
   ];
   // 是否展示点数预估徽标（后端下发 show_cost_estimate）
   let panelShowCostEstimate = true;
@@ -197,8 +236,23 @@
   }
 
   // =========================================================================
-  // ===== 终末地等高线拓扑地形引擎 (HIGH-VISIBILITY CONTOUR TOPOLOGY) =====
+  // ===== 终末地等高线拓扑地形引擎（低功耗自适应 + 尊重减少动效偏好） =====
   // =========================================================================
+  function initHeaderOffsetObserver() {
+    const header = document.querySelector(".app-header");
+    if (!header) return;
+    const syncOffset = () => {
+      const h = Math.ceil(header.getBoundingClientRect().height || 96);
+      document.documentElement.style.setProperty("--header-offset", `${h}px`);
+    };
+    syncOffset();
+    if (typeof ResizeObserver === "function") {
+      const ro = new ResizeObserver(syncOffset);
+      ro.observe(header);
+    }
+    window.addEventListener("resize", syncOffset);
+  }
+
   function initContourEngine() {
     const canvas = els.contourCanvas;
     if (!canvas) return;
@@ -209,9 +263,23 @@
     let width = 0;
     let height = 0;
     let dpr = 1;
+    let rafId = null;
 
-    // 保持优雅大气的山脉尺度，调大高斯半径并恢复缓和悠远的流动速度
-    const NUM_SOURCES = 18;
+    const motionQuery =
+      typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-reduced-motion: reduce)")
+        : { matches: false };
+    let reducedMotion = Boolean(motionQuery.matches);
+
+    const contourState = {
+      reducedMotion,
+      paused: false,
+      frameCount: 0,
+      fpsCap: 12,
+    };
+    window.__endfieldContour = contourState;
+
+    const NUM_SOURCES = 12;
     const sources = [];
 
     function initSources() {
@@ -219,45 +287,27 @@
       for (let i = 0; i < NUM_SOURCES; i++) {
         const isPeak = i % 3 !== 0;
         sources.push({
-          relX: 0.05 + Math.random() * 0.9,
-          relY: 0.05 + Math.random() * 0.9,
-          baseRadius: 160 + Math.random() * 180, // 调大山丘尺度 (160~340px)，舒展大气
-          amp: (isPeak ? 1.0 : -0.8) * (0.75 + Math.random() * 0.5),
-          speedX: (Math.random() - 0.5) * 0.00012,
-          speedY: (Math.random() - 0.5) * 0.00012,
-          freq: 0.00035 + Math.random() * 0.00055, // 回到舒缓沉稳的波动频率
-          phase: Math.random() * Math.PI * 2,
-          radiusOscFreq: 0.00025 + Math.random() * 0.00045,
+          relX: 0.06 + ((i * 0.6180339887) % 0.88),
+          relY: 0.08 + (((i * 0.3819660113) + 0.17) % 0.84),
+          baseRadius: 175 + (i % 4) * 42,
+          amp: (isPeak ? 1.0 : -0.8) * (0.8 + (i % 3) * 0.16),
+          freq: 0.00028 + (i % 5) * 0.00009,
+          phase: i * 1.15,
+          radiusOscFreq: 0.0002 + (i % 4) * 0.00008,
         });
       }
     }
 
-    function resize() {
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      width = window.innerWidth;
-      height = window.innerHeight;
-      canvas.width = width * dpr;
-      canvas.height = height * dpr;
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    }
-
-    window.addEventListener("resize", resize);
-    resize();
-    initSources();
-
-    // 16 层等高线切片，间隔适度自然
-    const NUM_LEVELS = 16;
+    // 14 层等高线切片，疏密雅致
+    const NUM_LEVELS = 14;
     const ISO_LEVELS = [];
     for (let i = 0; i < NUM_LEVELS; i++) {
-      ISO_LEVELS.push(-1.35 + (2.7 / (NUM_LEVELS - 1)) * i);
+      ISO_LEVELS.push(-1.3 + (2.6 / (NUM_LEVELS - 1)) * i);
     }
 
-    // Marching Squares 网格步长
-    const STEP = 26;
+    // Marching Squares 网格步长（36px 兼顾细腻曲线与极低 CPU 占用）
+    const STEP = 36;
 
-    // Marching squares 查找表
     const MS_EDGES = [
       [],
       [[3, 2]],
@@ -281,8 +331,8 @@
       let val = 0;
       for (let i = 0; i < NUM_SOURCES; i++) {
         const s = sources[i];
-        const driftX = Math.sin(time * s.freq + s.phase) * 45;
-        const driftY = Math.cos(time * s.freq * 0.85 + s.phase) * 45;
+        const driftX = Math.sin(time * s.freq + s.phase) * 38;
+        const driftY = Math.cos(time * s.freq * 0.85 + s.phase) * 38;
         const sx = s.relX * width + driftX;
         const sy = s.relY * height + driftY;
 
@@ -290,11 +340,10 @@
         const dy = y - sy;
         const distSq = dx * dx + dy * dy;
 
-        const r = s.baseRadius + Math.sin(time * s.radiusOscFreq + s.phase) * 30;
+        const r = s.baseRadius + Math.sin(time * s.radiusOscFreq + s.phase) * 24;
         const twoSigmaSq = 2 * r * r;
 
-        // 局部截断加速
-        if (distSq < 6.5 * r * r) {
+        if (distSq < 6.0 * r * r) {
           val += s.amp * Math.exp(-distSq / twoSigmaSq);
         }
       }
@@ -321,7 +370,6 @@
       }
     }
 
-    // 绘制等高线：保持清晰可见度同时线条更雅致
     function stitchAndRenderPolylines(segments, isoIndex, totalLevels) {
       if (segments.length === 0) return;
 
@@ -336,28 +384,20 @@
       }
 
       if (isKeyRidge) {
-        ctx.strokeStyle = "rgba(217, 199, 0, 0.38)"; // 终末地黄色山脊线
-        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = "rgba(168, 146, 0, 0.34)";
+        ctx.lineWidth = 1.35;
       } else if (isMajorLine) {
-        ctx.strokeStyle = "rgba(16, 17, 16, 0.15)";  // 适度清晰的主等高线
-        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = "rgba(20, 21, 23, 0.14)";
+        ctx.lineWidth = 1.05;
       } else {
-        ctx.strokeStyle = "rgba(16, 17, 16, 0.06)";  // 柔和优雅的细等高线
+        ctx.strokeStyle = "rgba(20, 21, 23, 0.055)";
         ctx.lineWidth = 0.8;
       }
       ctx.stroke();
     }
 
-    let lastFrameTime = 0;
-    const TARGET_INTERVAL = 1000 / 30;
-
-    function render(timestamp) {
-      requestAnimationFrame(render);
-
-      if (document.hidden) return;
-      if (timestamp - lastFrameTime < TARGET_INTERVAL) return;
-      lastFrameTime = timestamp;
-
+    function drawFrame(timestamp) {
+      if (!width || !height) return;
       ctx.clearRect(0, 0, width, height);
 
       const cols = Math.ceil(width / STEP) + 1;
@@ -408,9 +448,73 @@
 
         stitchAndRenderPolylines(segments, l, ISO_LEVELS.length);
       }
+      contourState.frameCount += 1;
     }
 
-    requestAnimationFrame(render);
+    function shouldPause() {
+      return Boolean(
+        document.hidden ||
+        isGenerating ||
+        (els.galleryDialog && els.galleryDialog.open) ||
+        activeLightbox
+      );
+    }
+
+    function resize(redrawStatic = true) {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      width = window.innerWidth;
+      height = window.innerHeight;
+      canvas.width = width * dpr;
+      canvas.height = height * dpr;
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (redrawStatic && reducedMotion) {
+        drawFrame(0);
+      }
+    }
+
+    window.addEventListener("resize", () => resize(true));
+    initSources();
+    resize(false);
+
+    let lastFrameTime = 0;
+    const TARGET_INTERVAL = 1000 / contourState.fpsCap;
+
+    function render(timestamp) {
+      if (reducedMotion) {
+        rafId = null;
+        return;
+      }
+      rafId = requestAnimationFrame(render);
+      const paused = shouldPause();
+      contourState.paused = paused;
+      if (paused) return;
+      if (timestamp - lastFrameTime < TARGET_INTERVAL) return;
+      lastFrameTime = timestamp;
+      drawFrame(timestamp);
+    }
+
+    function syncMotionPreference() {
+      reducedMotion = Boolean(motionQuery.matches);
+      contourState.reducedMotion = reducedMotion;
+      if (reducedMotion) {
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        contourState.paused = true;
+        drawFrame(0);
+      } else if (rafId === null) {
+        contourState.paused = false;
+        rafId = requestAnimationFrame(render);
+      }
+    }
+
+    if (typeof motionQuery.addEventListener === "function") {
+      motionQuery.addEventListener("change", syncMotionPreference);
+    }
+    syncMotionPreference();
   }
 
   // =========================================================================
@@ -455,12 +559,19 @@
       if (!data || typeof data !== "object") return false;
       let restored = false;
       if (data.callFormat === "openai" || data.callFormat === "direct") {
+        hasCachedCallFormat = true;
         setCallFormat(data.callFormat);
         restored = true;
       }
       if (data.openaiChannel === "auto" || data.openaiChannel === "primary" || data.openaiChannel === "backup") {
         currentOpenaiChannel = data.openaiChannel;
         restored = true;
+      }
+      if (data.model != null && String(data.model).trim()) {
+        hasCachedModel = true;
+      }
+      if (data.refMode != null && String(data.refMode).trim()) {
+        hasCachedRefMode = true;
       }
       cachedStyle = data.style == null ? null : String(data.style);
       getCachedFields().forEach((key) => {
@@ -480,6 +591,7 @@
           restored = true;
         }
       });
+      syncQuickNegativeUI();
       if (Array.isArray(data.characters) && data.characters.length) {
         clearCharRows();
         data.characters.slice(0, MAX_CHAR_ROWS).forEach((item) => {
@@ -499,24 +611,127 @@
     saveCache();
   }
 
-  // ===== 加载 Token 状态 =====
+  // ===== 便捷负面抑制词（UC）双向同步 =====
+  function syncQuickNegativeUI(sourceEl = null) {
+    const mainNeg = els.negative;
+    const quickNeg = els.quickNegative;
+    if (mainNeg && quickNeg) {
+      if (sourceEl === quickNeg) {
+        mainNeg.value = quickNeg.value;
+      } else {
+        quickNeg.value = mainNeg.value;
+      }
+    }
+    if (els.quickNegativeBadge && mainNeg) {
+      const raw = String(mainNeg.value || "").trim();
+      if (!raw) {
+        els.quickNegativeBadge.textContent = "默认系统词集";
+      } else {
+        const count = raw
+          .split(/[,，\r\n]+/)
+          .map((t) => t.trim())
+          .filter(Boolean).length;
+        els.quickNegativeBadge.textContent = `已填 ${count} 词`;
+      }
+    }
+  }
+
+  // ===== 顶栏实时网络与凭据状态同步（按实际生效模式区分直连 / 官方协议） =====
+  function extractHostLabel(rawUrl) {
+    const text = String(rawUrl || "").trim();
+    if (!text || text === "未配置" || text === "--") return "";
+    try {
+      const parsed = new URL(text.includes("://") ? text : `https://${text}`);
+      return parsed.host.toUpperCase();
+    } catch {
+      return text.replace(/^https?:\/\//i, "").split("/")[0].toUpperCase();
+    }
+  }
+
+  function resolveEffectiveOpenaiChannel() {
+    const channels = getOpenaiChannels();
+    if (!channels.length) return null;
+    if (currentOpenaiChannel === "primary" || currentOpenaiChannel === "backup") {
+      return channels.find((ch) => ch.id === currentOpenaiChannel) || null;
+    }
+    const active = channels.find((ch) => ch.is_active && ch.configured);
+    if (active) return active;
+    return channels.find((ch) => ch.configured) || channels[0];
+  }
+
+  function updateHeaderNetStatus() {
+    if (!panelConfig) return;
+    const isOpenai = currentCallFormat === "openai";
+    if (els.netModeLabel) {
+      els.netModeLabel.textContent = isOpenai ? "MODE.AI" : "MODE.GET";
+    }
+    if (isOpenai) {
+      const chosen = resolveEffectiveOpenaiChannel();
+      const rawBase =
+        (chosen && chosen.base_url) ||
+        (panelConfig.openai_api_base_url && panelConfig.openai_api_base_url !== "未配置"
+          ? panelConfig.openai_api_base_url
+          : "");
+      const channelName = chosen?.name || "";
+      const hasReadyKey = chosen
+        ? Boolean(chosen.configured && chosen.has_key)
+        : Boolean(panelConfig.openai_available);
+      const isConfiguredNoKey = chosen ? Boolean(chosen.configured && !chosen.has_key) : false;
+
+      if (hasReadyKey) {
+        setBadge(
+          els.tokenBadge,
+          channelName ? `API KEY: 已就绪 (${channelName})` : "API KEY: 已就绪",
+          "badge-success"
+        );
+      } else if (isConfiguredNoKey) {
+        setBadge(
+          els.tokenBadge,
+          channelName ? `API KEY: 未填密钥 (${channelName})` : "API KEY: 未填密钥",
+          "badge-error"
+        );
+      } else {
+        setBadge(els.tokenBadge, "API KEY: 未配置", "badge-error");
+      }
+
+      setBadge(els.baseUrlBadge, rawBase || "官方协议未配置", rawBase ? "badge-info" : "badge-neutral");
+      if (els.headerEndpointSub) {
+        const host = extractHostLabel(rawBase);
+        els.headerEndpointSub.textContent = host
+          ? `${host} · OFFICIAL /AI PROTOCOL`
+          : "OFFICIAL /AI NEURAL INTERFACE";
+      }
+      return;
+    }
+
+    if (panelConfig.image_gen_key === "已配置") {
+      setBadge(els.tokenBadge, "直连 TOKEN: 已配置", "badge-success");
+    } else {
+      setBadge(els.tokenBadge, "直连 TOKEN: 未配置", "badge-error");
+    }
+    const directUrl = panelConfig.base_url || "--";
+    setBadge(els.baseUrlBadge, directUrl, "badge-info");
+    if (els.headerEndpointSub) {
+      const host = extractHostLabel(directUrl) || "NAI.STA1N.CN";
+      els.headerEndpointSub.textContent = `${host} · DIRECT INTERFACE`;
+    }
+  }
+
+  // ===== 加载配置与网络状态 =====
   async function loadTokenStatus() {
     try {
       const bridge = await getBridge();
       const resp = await bridge.apiGet("test_panel/config");
       const config = (resp && resp.data) ? resp.data : resp;
       panelConfig = config;
-      if (config.image_gen_key === "已配置") {
-        setBadge(els.tokenBadge, "Token: 已配置", "badge-success");
-      } else {
-        setBadge(els.tokenBadge, "Token: 未配置", "badge-error");
+      // 未命中显式缓存时，严格跟随插件后端的 call_mode（修复默认写死 direct 导致的误报）
+      if (!hasCachedCallFormat && (config.call_mode === "openai" || config.call_mode === "direct")) {
+        currentCallFormat = config.call_mode;
       }
-      setBadge(els.baseUrlBadge, config.base_url || "--", "badge-info");
       // 点数预估开关（后端下发 show_cost_estimate）：徽标是否展示
       if (typeof config.show_cost_estimate === "boolean") {
         panelShowCostEstimate = config.show_cost_estimate;
       }
-      updateCostBadge();
       // 后端下发的 OpenAI 兼容模型列表（对齐接口文档 §9）
       if (Array.isArray(config.openai_models) && config.openai_models.length) {
         openaiModels = config.openai_models;
@@ -547,8 +762,32 @@
         upstreamButton.querySelector(".format-toggle-sub").textContent =
           upstreamEndpoint + " 原生端点";
       }
-      renderOpenaiChannelSelector();
       setCallFormat(currentCallFormat);
+      // 首次加载且无缓存时，自动同步后端配置的默认模型与参考图模式
+      if (!hasCachedModel) {
+        const cfgModel =
+          currentCallFormat === "openai" ? config.openai_api_model : config.model;
+        if (
+          cfgModel &&
+          cfgModel !== "未配置" &&
+          Array.from(els.model.options).some((o) => o.value === cfgModel)
+        ) {
+          els.model.value = cfgModel;
+        }
+      }
+      if (
+        !hasCachedRefMode &&
+        currentCallFormat === "openai" &&
+        config.openai_reference_mode &&
+        els.refMode &&
+        Array.from(els.refMode.options).some((o) => o.value === config.openai_reference_mode)
+      ) {
+        els.refMode.value = config.openai_reference_mode;
+      }
+      updateV5CompatUI();
+      updateSizeOptionsUI();
+      updateCostBadge();
+      updateHeaderNetStatus();
     } catch (err) {
       setBadge(els.tokenBadge, "配置加载失败", "badge-error");
     }
@@ -650,30 +889,93 @@
     const curSize = els.size.value;
     const curModel = els.model.value;
     els.size.innerHTML = "";
-    const options =
-      currentCallFormat === "openai"
-        ? OPENAI_SIZE_OPTIONS.map((opt) => ({
-            value: opt.value,
-            text: opt.value,
-            baseCost: opt.baseCost,
-          }))
-        : SIZE_BASE_COSTS.map((opt) => ({
-            value: opt.value,
-            text: opt.value,
-            baseCost: opt.baseCost,
-          }));
+    const isOpenai = currentCallFormat === "openai";
+    const options = isOpenai
+      ? OPENAI_SIZE_OPTIONS.map((opt) => ({
+          value: opt.value,
+          text: `${opt.value} · ${opt.tier}`,
+          baseCost: opt.baseCost,
+        }))
+      : SIZE_BASE_COSTS.map((opt) => ({
+          value: opt.value,
+          text: opt.value,
+          baseCost: opt.baseCost,
+        }));
     options.forEach((opt) => {
-      const cost = Math.max(opt.baseCost, getModelCostFloor(curModel));
       const elOpt = document.createElement("option");
       elOpt.value = opt.value;
-      elOpt.textContent = `${opt.text}(-${cost})`;
+      if (isOpenai) {
+        // 官方协议模式不显示直连站点 Anlas 点数，避免误导
+        elOpt.textContent = opt.text;
+      } else {
+        const cost = Math.max(opt.baseCost, getModelCostFloor(curModel));
+        elOpt.textContent = `${opt.text} (-${cost} 点)`;
+      }
       if (opt.value === curSize) {
         elOpt.selected = true;
       }
       els.size.appendChild(elOpt);
     });
     if (!options.some((opt) => opt.value === curSize)) {
-      els.size.value = currentCallFormat === "openai" ? "832x1216" : "竖图";
+      els.size.value = isOpenai ? "832x1216" : "竖图";
+    }
+  }
+
+  function updateSamplerOptionsUI() {
+    if (!els.sampler) return;
+    const curSampler = els.sampler.value;
+    const options =
+      currentCallFormat === "openai" ? OPENAI_SAMPLER_OPTIONS : DIRECT_SAMPLER_OPTIONS;
+    els.sampler.innerHTML = "";
+    options.forEach((item) => {
+      const opt = document.createElement("option");
+      opt.value = item.value;
+      opt.textContent = item.label;
+      els.sampler.appendChild(opt);
+    });
+    if (options.some((item) => item.value === curSampler)) {
+      els.sampler.value = curSampler;
+    } else {
+      els.sampler.value = "k_dpmpp_2m_sde";
+    }
+  }
+
+  function updateV5CompatUI() {
+    const isOpenai = currentCallFormat === "openai";
+    const modelName = String(els.model?.value || "");
+    const isV5 = isOpenai && modelName.startsWith("nai-diffusion-5-");
+
+    if (els.noiseSchedule) {
+      Array.from(els.noiseSchedule.options).forEach((opt) => {
+        opt.disabled = isV5 && opt.value !== "karras";
+      });
+      if (isV5 && els.noiseSchedule.value !== "karras") {
+        els.noiseSchedule.value = "karras";
+      }
+    }
+
+    if (els.refMode) {
+      const vibeOpt = els.refMode.querySelector('option[value="vibe"]');
+      if (vibeOpt) {
+        vibeOpt.disabled = isV5;
+        vibeOpt.textContent = isV5
+          ? "Vibe 参考（V5 暂不支持）"
+          : "Vibe 参考（仅 V4.5）";
+      }
+      if (isV5 && els.refMode.value === "vibe") {
+        els.refMode.value = "director";
+        applyRefModeUI();
+      }
+    }
+
+    if (els.v5CompatNotice && els.v5CompatNoticeText) {
+      if (isV5) {
+        els.v5CompatNoticeText.textContent =
+          "NAI V5 模型规则：噪声调度已锁定 Karras；使用参考图时请选择「精准参考 (director)」或「img2img」（V5 暂不支持 Vibe）。";
+        show(els.v5CompatNotice);
+      } else {
+        hide(els.v5CompatNotice);
+      }
     }
   }
 
@@ -931,6 +1233,28 @@
     });
   }
 
+  function addRefFromDataUrl(dataUrl, name = "image.png") {
+    if (!dataUrl) return false;
+    if (referenceImages.length >= MAX_REF_IMAGES) {
+      showError(`参考图最多支持 ${MAX_REF_IMAGES} 张，请先移除部分参考图。`);
+      return false;
+    }
+    if (currentCallFormat !== "openai") {
+      setCallFormat("openai");
+    }
+    const comma = dataUrl.indexOf(",");
+    referenceImages.push({
+      b64: comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl,
+      dataUrl,
+      name: name || `ref_${referenceImages.length + 1}.png`,
+      strength: defaultRefStrength(),
+      caption: defaultDirectorCaption,
+    });
+    renderRefGrid();
+    saveCache();
+    return true;
+  }
+
   function removeRefImage(index) {
     referenceImages.splice(index, 1);
     renderRefGrid();
@@ -1073,9 +1397,13 @@
         showError("图片处理动作需要先在「调用格式」卡片上传一张源图片。");
         return;
       }
-      if (body.reference_mode === "director" && !refCount) {
+      if (
+        refCount > 0 &&
+        body.reference_mode === "vibe" &&
+        String(body.model || "").startsWith("nai-diffusion-5-")
+      ) {
         showError(
-          "精准参考（director）需要先在「调用格式」卡片上传至少一张参考图（可多选，最多 8 张）。"
+          "NAI V5 模型暂不支持 Vibe 参考模式；请将参考图模式切换为「精准参考 (director)」或「img2img」，或改用 V4.5 模型。"
         );
         return;
       }
@@ -1257,8 +1585,16 @@
       els.resultGrid.classList.add(images.length === 2 ? "cols-2" : "cols-4");
     }
 
-    images.forEach((item, idx) => {
+    const resultSources = images.map((item, idx) => {
       const b64 = item.b64_json || item.b64 || item;
+      return {
+        b64,
+        src: "data:image/png;base64," + b64,
+        caption: `生成结果 ${idx + 1} / ${images.length}`,
+      };
+    });
+
+    resultSources.forEach((entry, idx) => {
       const wrap = document.createElement("div");
       wrap.className = "result-item";
 
@@ -1268,20 +1604,45 @@
       wrap.appendChild(label);
 
       const img = document.createElement("img");
-      img.src = "data:image/png;base64," + b64;
+      img.src = entry.src;
       img.alt = `生成结果 ${idx + 1}`;
-      img.addEventListener("click", () => openLightbox(img.src));
+      img.addEventListener("click", () => openLightbox(resultSources, idx));
       wrap.appendChild(img);
 
       const actions = document.createElement("div");
       actions.className = "result-item-actions";
 
+      const refBtn = document.createElement("button");
+      refBtn.type = "button";
+      refBtn.className = "result-item-action result-item-action-ref";
+      refBtn.textContent = "设为参考图";
+      refBtn.title = "添加到官方协议参考图列表";
+      refBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (addRefFromDataUrl(entry.src, `generated_${idx + 1}.png`)) {
+          refBtn.textContent = "已加入参考";
+          setTimeout(() => { refBtn.textContent = "设为参考图"; }, 1400);
+        }
+      });
+      actions.appendChild(refBtn);
+
+      const zoomBtn = document.createElement("button");
+      zoomBtn.type = "button";
+      zoomBtn.className = "result-item-action";
+      zoomBtn.textContent = "放大";
+      zoomBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openLightbox(resultSources, idx);
+      });
+      actions.appendChild(zoomBtn);
+
       const dlBtn = document.createElement("button");
+      dlBtn.type = "button";
       dlBtn.className = "result-item-action";
       dlBtn.textContent = "下载";
       dlBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        downloadImage(b64, idx + 1);
+        downloadImage(entry.b64, idx + 1);
       });
       actions.appendChild(dlBtn);
 
@@ -1292,16 +1653,115 @@
     show(els.resultGrid);
   }
 
-  // ===== 图片放大 =====
-  function openLightbox(src) {
+  // ===== 图片放大灯箱（支持 Esc 关闭、× 按钮、多图 ←/→ 键盘与按钮切换） =====
+  function closeLightbox() {
+    if (!activeLightbox) return;
+    const { el, onKeyDown } = activeLightbox;
+    document.removeEventListener("keydown", onKeyDown);
+    el.remove();
+    activeLightbox = null;
+  }
+
+  function openLightbox(sourcesOrSrc, startIndex = 0) {
+    closeLightbox();
+    const list = Array.isArray(sourcesOrSrc)
+      ? sourcesOrSrc.map((item, i) =>
+          typeof item === "string"
+            ? { src: item, caption: `${i + 1} / ${sourcesOrSrc.length}` }
+            : item
+        )
+      : [{ src: String(sourcesOrSrc || ""), caption: "" }];
+    if (!list.length || !list[0].src) return;
+
+    let currentIdx = Math.max(0, Math.min(startIndex, list.length - 1));
+
     const lb = document.createElement("div");
     lb.className = "lightbox";
+    lb.setAttribute("role", "dialog");
+    lb.setAttribute("aria-modal", "true");
+    lb.setAttribute("aria-label", "图片大图预览");
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "lightbox-close";
+    closeBtn.textContent = "×";
+    closeBtn.title = "关闭预览 (Esc)";
+    closeBtn.setAttribute("aria-label", "关闭预览");
+    closeBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeLightbox();
+    });
+    lb.appendChild(closeBtn);
+
+    const stage = document.createElement("div");
+    stage.className = "lightbox-stage";
+    stage.addEventListener("click", (e) => e.stopPropagation());
+
     const img = document.createElement("img");
-    img.src = src;
-    img.addEventListener("click", (e) => e.stopPropagation());
-    lb.appendChild(img);
-    lb.addEventListener("click", () => lb.remove());
+    stage.appendChild(img);
+
+    let prevBtn = null;
+    let nextBtn = null;
+    let counter = null;
+    if (list.length > 1) {
+      const controls = document.createElement("div");
+      controls.className = "lightbox-controls";
+
+      prevBtn = document.createElement("button");
+      prevBtn.type = "button";
+      prevBtn.className = "lightbox-nav-btn";
+      prevBtn.textContent = "← 上一张";
+      prevBtn.addEventListener("click", () => go(-1));
+
+      counter = document.createElement("span");
+      counter.className = "lightbox-counter";
+
+      nextBtn = document.createElement("button");
+      nextBtn.type = "button";
+      nextBtn.className = "lightbox-nav-btn";
+      nextBtn.textContent = "下一张 →";
+      nextBtn.addEventListener("click", () => go(1));
+
+      controls.append(prevBtn, counter, nextBtn);
+      stage.appendChild(controls);
+    }
+
+    function renderSlide() {
+      const item = list[currentIdx];
+      img.src = item.src;
+      img.alt = item.caption || `预览 ${currentIdx + 1}`;
+      if (counter) counter.textContent = `${currentIdx + 1} / ${list.length}`;
+      if (prevBtn) prevBtn.disabled = currentIdx <= 0;
+      if (nextBtn) nextBtn.disabled = currentIdx >= list.length - 1;
+    }
+
+    function go(delta) {
+      const next = currentIdx + delta;
+      if (next < 0 || next >= list.length) return;
+      currentIdx = next;
+      renderSlide();
+    }
+
+    function onKeyDown(e) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeLightbox();
+      } else if (e.key === "ArrowLeft" && list.length > 1) {
+        e.preventDefault();
+        go(-1);
+      } else if (e.key === "ArrowRight" && list.length > 1) {
+        e.preventDefault();
+        go(1);
+      }
+    }
+
+    lb.appendChild(stage);
+    lb.addEventListener("click", closeLightbox);
+    document.addEventListener("keydown", onKeyDown);
     document.body.appendChild(lb);
+    activeLightbox = { el: lb, onKeyDown };
+    renderSlide();
+    closeBtn.focus();
   }
 
   function downloadImage(b64, index) {
@@ -1313,9 +1773,13 @@
     document.body.removeChild(link);
   }
 
-  // ===== 重置参数 =====
+  // ===== 重置参数（遵循后端实际 call_mode，不再强制踢回直连模式） =====
   function resetParams() {
     clearCache();
+    const defaultFormat =
+      panelConfig && (panelConfig.call_mode === "openai" || panelConfig.call_mode === "direct")
+        ? panelConfig.call_mode
+        : "direct";
     els.naiPrompt.value = "";
     els.nlPrompt.value = "";
     els.sampler.value = "k_dpmpp_2m_sde";
@@ -1323,30 +1787,43 @@
     els.scale.value = "6";
     els.cfg.value = "1";
     els.noiseSchedule.value = "karras";
-    els.model.value = "nai-diffusion-4-5-full";
     slotState.appliedId = null;
     els.style.value = slotState.enabled ? "custom" : "vertical";
-    updateSizeOptionsUI();
-    els.size.value = "竖图";
     els.count.value = "1";
     els.negative.value = "";
+    syncQuickNegativeUI();
     els.customArtists.value = "";
     clearReferenceImage();
     els.refStrength.value = "0.7";
-    els.refMode.value = "vibe";
+    els.refMode.value =
+      (panelConfig && panelConfig.openai_reference_mode) ||
+      (defaultFormat === "openai" ? "director" : "vibe");
     els.refNoise.value = "0.7";
     els.openaiSeed.value = "-1";
     els.directorAction.value = "";
     clearCharRows();
     toggleCustomArtists();
     currentOpenaiChannel = "auto";
-    renderOpenaiChannelSelector();
-    setCallFormat("direct");
+    setCallFormat(defaultFormat);
+    const defaultModel =
+      defaultFormat === "openai"
+        ? (panelConfig?.openai_api_model && panelConfig.openai_api_model !== "未配置"
+            ? panelConfig.openai_api_model
+            : openaiModels[0] || "nai-diffusion-5-full")
+        : (panelConfig?.model || "nai-diffusion-4-5-full");
+    if (Array.from(els.model.options).some((o) => o.value === defaultModel)) {
+      els.model.value = defaultModel;
+    }
+    updateV5CompatUI();
+    updateSizeOptionsUI();
+    els.size.value = defaultFormat === "openai" ? "832x1216" : "竖图";
     const active = slotState.enabled && slotState.slots.find(
       (slot) => String(slot.id) === slotState.activeId
     );
     if (active) applySlotToPanel(active);
     else refreshSlotStatus();
+    updateCostBadge();
+    updateHeaderNetStatus();
     saveCache();
   }
 
@@ -1527,6 +2004,7 @@
       }
     }
     updateOpenaiChannelStatusUI();
+    updateHeaderNetStatus();
   }
 
   async function switchGlobalDefaultChannel() {
@@ -1598,8 +2076,11 @@
     updateTrialUI(trialStatus);
     applyRefModeUI();
     updateModelOptionsUI();
+    updateSamplerOptionsUI();
+    updateV5CompatUI();
     updateSizeOptionsUI();
     updateCostBadge();
+    updateHeaderNetStatus();
     if (referenceImages.length) {
       renderRefGrid();
     }
@@ -1626,6 +2107,7 @@
     } catch (e) {
       fallbackDefaultNegative();
     }
+    syncQuickNegativeUI();
     saveCache();
   }
 
@@ -2005,6 +2487,7 @@
     const bridge = await getBridge();
     const payload = { offset, limit: GALLERY_PAGE_SIZE };
     if (galleryQuery) payload.query = galleryQuery;
+    if (gallerySource) payload.source = gallerySource;
     const data = unwrapData(await bridge.apiPost("test_panel/gallery", payload)) || {};
     if (request !== galleryRequest || !els.galleryDialog.open) return null;
     return data;
@@ -2017,7 +2500,16 @@
       hide(els.galleryMetaList);
       return;
     }
+    const sourceLabels = {
+      companion: "陪伴生图",
+      panel: "测试面板",
+      command: "聊天指令",
+      tool: "LLM 工具",
+      proxy: "本地代理",
+    };
     const labels = [
+      ["source", "来源"],
+      ["workflow_kind", "场景"],
       ["model", "模型"],
       ["size", "尺寸"],
       ["steps", "步数"],
@@ -2029,8 +2521,11 @@
     ];
     let count = 0;
     labels.forEach(([key, label]) => {
-      const value = metadata[key];
+      let value = metadata[key];
       if (value === undefined || value === null || value === "") return;
+      if (key === "source") {
+        value = sourceLabels[String(value).toLowerCase()] || value;
+      }
       const chip = document.createElement("span");
       chip.className = "gallery-meta-chip";
       chip.textContent = `${label}: ${value}`;
@@ -2073,6 +2568,7 @@
     }
     if (meta.negative !== undefined && meta.negative !== null) {
       els.negative.value = String(meta.negative);
+      syncQuickNegativeUI();
     }
     if (meta.seed != null && meta.seed !== "random" && els.openaiSeed) {
       const parsedSeed = parseInt(meta.seed, 10);
@@ -2080,6 +2576,7 @@
         els.openaiSeed.value = String(parsedSeed);
       }
     }
+    updateV5CompatUI();
     updateCostBadge();
     saveCache();
     els.galleryDialog.close();
@@ -2124,10 +2621,18 @@
       const items = Array.isArray(data.items) ? data.items : [];
       galleryTotal = Number(data.total) || 0;
       galleryAllTotal = data.all_total != null ? Number(data.all_total) || 0 : galleryTotal;
+      if (els.galleryCountBadge) {
+        if (galleryAllTotal > 0) {
+          els.galleryCountBadge.textContent = String(galleryAllTotal);
+          show(els.galleryCountBadge);
+        } else {
+          hide(els.galleryCountBadge);
+        }
+      }
       galleryOffset = Number.isInteger(Number(data.offset))
         ? Number(data.offset) : offset;
       galleryItems = items;
-      const countText = galleryQuery && galleryAllTotal !== galleryTotal
+      const countText = (galleryQuery || gallerySource) && galleryAllTotal !== galleryTotal
         ? `匹配 ${galleryTotal} / 共 ${galleryAllTotal} 张`
         : `共 ${galleryTotal} 张`;
       els.galleryHint.textContent = countText +
@@ -2149,6 +2654,12 @@
           button.appendChild(image);
         } else {
           button.textContent = "预览不可用";
+        }
+        if (item.source === "companion") {
+          const badge = document.createElement("span");
+          badge.className = "gallery-source-badge";
+          badge.textContent = "陪伴";
+          button.appendChild(badge);
         }
         button.addEventListener("click", () => openGalleryImage(item, index));
         const caption = document.createElement("p");
@@ -2198,6 +2709,7 @@
     els.galleryPrompt.dataset.value = "";
     els.galleryCopyPrompt.disabled = true;
     if (els.galleryApplyPrompt) els.galleryApplyPrompt.disabled = true;
+    if (els.galleryUseAsRef) els.galleryUseAsRef.disabled = true;
     if (els.galleryDelete) els.galleryDelete.disabled = true;
     renderGalleryMetadata(null);
     els.galleryOriginal.removeAttribute("src");
@@ -2233,6 +2745,7 @@
       if (els.galleryApplyPrompt) {
         els.galleryApplyPrompt.disabled = !(prompt || (image.metadata && Object.keys(image.metadata).length));
       }
+      if (els.galleryUseAsRef) els.galleryUseAsRef.disabled = false;
       if (els.galleryDelete) els.galleryDelete.disabled = false;
       renderGalleryMetadata(image.metadata);
       await els.galleryOriginal.decode();
@@ -2317,6 +2830,29 @@
     if (els.galleryApplyPrompt) {
       els.galleryApplyPrompt.addEventListener("click", () => {
         applyGalleryRecordToPanel(galleryCurrentImage);
+      });
+    }
+    if (els.galleryUseAsRef) {
+      els.galleryUseAsRef.addEventListener("click", () => {
+        if (!galleryCurrentImage || !galleryCurrentImage.b64_json) return;
+        const mime = galleryCurrentImage.mime_type || "image/png";
+        const src = `data:${mime};base64,${galleryCurrentImage.b64_json}`;
+        if (addRefFromDataUrl(src, galleryCurrentImage.name || "gallery_ref.png")) {
+          els.galleryDialog.close();
+        }
+      });
+    }
+    if (els.gallerySourceFilter) {
+      els.gallerySourceFilter.addEventListener("click", (event) => {
+        const btn = event.target.closest(".gallery-source-btn");
+        if (!btn) return;
+        const nextSource = btn.dataset.source || "";
+        if (nextSource === gallerySource) return;
+        gallerySource = nextSource;
+        Array.from(els.gallerySourceFilter.querySelectorAll(".gallery-source-btn")).forEach((b) => {
+          b.classList.toggle("is-active", b === btn);
+        });
+        loadGallery(0);
       });
     }
     if (els.galleryDelete) {
@@ -2411,6 +2947,7 @@
         toggleCustomArtists();
         refreshSlotStatus();
       }
+      updateV5CompatUI();
       updateSizeOptionsUI();
       updateCostBadge();
       if (referenceImages.length) {
@@ -2446,6 +2983,57 @@
     }
     els.refFile.addEventListener("change", handleReferenceFileChange);
     els.refRemove.addEventListener("click", clearReferenceImage);
+    if (els.refDropZone) {
+      els.refDropZone.addEventListener("dragover", (event) => {
+        event.preventDefault();
+        els.refDropZone.classList.add("is-dragover");
+      });
+      els.refDropZone.addEventListener("dragleave", () => {
+        els.refDropZone.classList.remove("is-dragover");
+      });
+      els.refDropZone.addEventListener("drop", (event) => {
+        event.preventDefault();
+        els.refDropZone.classList.remove("is-dragover");
+        if (event.dataTransfer?.files?.length) {
+          addRefImages(event.dataTransfer.files);
+        }
+      });
+    }
+    document.addEventListener("paste", (event) => {
+      if (currentCallFormat !== "openai") return;
+      const items = event.clipboardData?.items;
+      if (!items || !items.length) return;
+      const imageFiles = [];
+      for (const item of items) {
+        if (item.kind === "file" && item.type.startsWith("image/")) {
+          const file = item.getAsFile();
+          if (file) imageFiles.push(file);
+        }
+      }
+      if (imageFiles.length) {
+        event.preventDefault();
+        addRefImages(imageFiles);
+      }
+    });
+    if (els.negative) {
+      els.negative.addEventListener("input", () => syncQuickNegativeUI(els.negative));
+    }
+    if (els.quickNegative) {
+      els.quickNegative.addEventListener("input", () => {
+        syncQuickNegativeUI(els.quickNegative);
+        saveCache();
+      });
+    }
+    if (els.quickLoadDefaultNegative) {
+      els.quickLoadDefaultNegative.addEventListener("click", loadDefaultNegative);
+    }
+    if (els.quickClearNegative) {
+      els.quickClearNegative.addEventListener("click", () => {
+        if (els.negative) els.negative.value = "";
+        syncQuickNegativeUI(els.negative);
+        saveCache();
+      });
+    }
     if (els.refMode) {
       els.refMode.addEventListener("change", () => {
         applyRefModeUI();
@@ -2594,7 +3182,7 @@
       const apply = document.createElement("button");
       apply.type = "button";
       const active = slotState.enabled && String(slot.id) === slotState.activeId;
-      apply.className = "btn btn-primary btn-slot-apply" + (active ? " is-active" : "");
+      apply.className = "btn btn-primary tactical-btn btn-slot-apply" + (active ? " is-active" : "");
       apply.textContent = active ? "全局生效" : "全局启用";
       apply.setAttribute("aria-pressed", String(active));
       apply.title = "保存槽位并将该画风设为全局默认";
@@ -2603,7 +3191,7 @@
 
       const del = document.createElement("button");
       del.type = "button";
-      del.className = "btn btn-secondary";
+      del.className = "btn btn-secondary tactical-btn";
       del.textContent = "删除";
       del.addEventListener("click", () => {
         slotState.slots = slotState.slots.filter((s) => s.id !== slot.id);
@@ -2671,6 +3259,7 @@
       els.customArtists.dispatchEvent(new Event("input", { bubbles: true }));
     }
     toggleCustomArtists();
+    updateV5CompatUI();
     updateSizeOptionsUI();
     updateCostBadge();
     slotState.appliedId = String(slot.id);
@@ -2812,7 +3401,7 @@
 
       const insert = document.createElement("button");
       insert.type = "button";
-      insert.className = "btn btn-secondary";
+      insert.className = "btn btn-secondary tactical-btn";
       insert.textContent = "插入提示词";
       insert.addEventListener("click", () => appendToNaiPrompt(item.clean_tags || ""));
 
@@ -2928,22 +3517,26 @@
       "background: #fff500; color: #101110; font-weight: bold; padding: 2px 4px; border-radius: 4px;",
       "background: #e8e8e2; color: #101110; padding: 2px 4px; border-radius: 4px;"
     );
-    // 启动高可见度等高线拓扑地形动画引擎
+    // 启动低功耗等高线拓扑地形引擎与吸顶高度同步
+    initHeaderOffsetObserver();
     initContourEngine();
 
     els.generateBtn.disabled = true;
     bindEvents();
     // 从后端恢复面板状态
     await loadCache();
+    syncQuickNegativeUI();
     updateSizeOptionsUI();
     toggleCustomArtists();
     setCallFormat(currentCallFormat);
     updateCostBadge();
-    // 仅加载 token 状态 badge（不填表单）
+    // 加载配置并同步网络状态（未命中缓存时遵循后端 call_mode）
     await loadTokenStatus();
     // 加载画风槽位与法典面板
     bindSlotEvents();
     await loadSlots();
+    updateV5CompatUI();
+    updateHeaderNetStatus();
     isInitializing = false;
     setLoading(false);
     saveCache();
