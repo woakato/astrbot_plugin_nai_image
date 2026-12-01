@@ -97,8 +97,14 @@ def native_error(body: object, status: int) -> str:
     return f"HTTP {status}"
 
 
-def _image(value: str, size: tuple[int, int] | None = None, *, precise=False) -> str:
-    from PIL import Image
+def _image(
+    value: str,
+    size: tuple[int, int] | None = None,
+    *,
+    precise: bool = False,
+    fit: bool = False,
+) -> str:
+    from PIL import Image, ImageOps
 
     try:
         if value.startswith("data:"):
@@ -113,6 +119,8 @@ def _image(value: str, size: tuple[int, int] | None = None, *, precise=False) ->
                 raise ValueError("Unsupported reference format")
             if (
                 getattr(source, "n_frames", 1) != 1
+                or source.width <= 0
+                or source.height <= 0
                 or source.width * source.height > MAX_REFERENCE_PIXELS
             ):
                 raise ValueError("Animated or oversized reference")
@@ -139,7 +147,10 @@ def _image(value: str, size: tuple[int, int] | None = None, *, precise=False) ->
             )
             image = canvas
         elif size and image.size != size:
-            image = image.resize(size, Image.Resampling.LANCZOS)
+            if fit:
+                image = ImageOps.fit(image, size, method=Image.Resampling.LANCZOS)
+            else:
+                image = image.resize(size, Image.Resampling.LANCZOS)
         output = io.BytesIO()
         image.save(output, format="PNG")
         if output.tell() > MAX_REFERENCE_BYTES:
@@ -155,6 +166,132 @@ def _image(value: str, size: tuple[int, int] | None = None, *, precise=False) ->
     ) as error:
         raise StarbridgeError(
             "参考图必须是有效的静态 PNG、JPEG 或 WebP 图片，且不超过 20 MB。"
+        ) from error
+
+
+def validate_infill_mask_bytes(
+    raw: bytes, *, invert_alpha: bool = False
+) -> tuple[bool, str]:
+    """Validate raw infill mask image bytes before sending any billable request.
+
+    Checks that the bytes decode as a valid static PNG/JPEG/WEBP image within
+    limits and contain at least one repaint pixel (>= 128 after grayscale
+    conversion or optional alpha inversion). An all-black mask has zero repaint
+    area and would silently behave like an unintended/invalid edit.
+    """
+    from PIL import Image, ImageOps
+
+    if not isinstance(raw, (bytes, bytearray)) or not raw:
+        return False, "蒙版图为空文件。"
+    if len(raw) > MAX_REFERENCE_BYTES:
+        return False, "蒙版图超过 20 MB 大小限制。"
+    try:
+        with Image.open(io.BytesIO(raw)) as source:
+            if source.format not in {"PNG", "JPEG", "WEBP"}:
+                return False, "蒙版图必须是静态 PNG、JPEG 或 WebP 图片。"
+            if (
+                getattr(source, "n_frames", 1) != 1
+                or source.width <= 0
+                or source.height <= 0
+                or source.width * source.height > MAX_REFERENCE_PIXELS
+            ):
+                return False, "蒙版图尺寸无效、超限或为动态图片。"
+            source.load()
+            if invert_alpha and "A" in source.getbands():
+                mask = ImageOps.invert(source.getchannel("A"))
+            else:
+                mask = source.convert("L")
+        extrema = mask.getextrema()
+        if not extrema or extrema[1] < 128:
+            return False, "蒙版图未包含任何可重绘区域（全黑/空蒙版）。"
+        return True, ""
+    except (
+        ValueError,
+        IndexError,
+        OSError,
+        TypeError,
+        AttributeError,
+        Image.DecompressionBombError,
+    ):
+        return False, "蒙版图无法解码，请提供有效的静态 PNG、JPEG 或 WebP 图片。"
+
+
+def prepare_infill_mask(
+    value: str, size: tuple[int, int], *, invert_alpha: bool = False
+) -> str:
+    """Validate and prepare a grayscale PNG mask for NovelAI native infill.
+
+    NovelAI's ``infill`` action treats white (255) as the region to repaint and
+    black (0) as the preserved region. When ``invert_alpha=True`` is passed for
+    OpenAI-style RGBA masks (transparent = repaint), the alpha channel is
+    inverted into that grayscale convention.
+
+    When the target aspect ratio differs from the mask's aspect ratio, the mask
+    is center-cropped to match the source image's ``ImageOps.fit`` framing and
+    resized with ``Image.Resampling.NEAREST`` so binary boundaries stay crisp
+    without introducing intermediate gray levels or spatial drift.
+    """
+    from PIL import Image, ImageOps
+
+    try:
+        if (
+            not isinstance(size, tuple)
+            or len(size) != 2
+            or any(
+                isinstance(dim, bool) or not isinstance(dim, int) or dim <= 0
+                for dim in size
+            )
+        ):
+            raise ValueError("Invalid target mask size")
+        if value.startswith("data:"):
+            value = value.split(",", 1)[1]
+        if len(value) > ((MAX_REFERENCE_BYTES + 2) // 3) * 4:
+            raise ValueError("Mask exceeds 20 MB")
+        raw = base64.b64decode(value, validate=True)
+        if not raw or len(raw) > MAX_REFERENCE_BYTES:
+            raise ValueError("Mask is empty or exceeds 20 MB")
+        with Image.open(io.BytesIO(raw)) as source:
+            if source.format not in {"PNG", "JPEG", "WEBP"}:
+                raise ValueError("Unsupported mask format")
+            if (
+                getattr(source, "n_frames", 1) != 1
+                or source.width <= 0
+                or source.height <= 0
+                or source.width * source.height > MAX_REFERENCE_PIXELS
+            ):
+                raise ValueError("Animated or oversized mask")
+            source.load()
+            if invert_alpha and "A" in source.getbands():
+                mask = ImageOps.invert(source.getchannel("A"))
+            else:
+                mask = source.convert("L")
+        if mask.size != size:
+            # Mirror the source image's center-crop aspect fit before nearest-
+            # neighbor scaling so painted regions stay 1:1 aligned on ratio changes.
+            mask = ImageOps.fit(mask, size, method=Image.Resampling.NEAREST)
+        mask = mask.point(lambda px: 255 if px >= 128 else 0, mode="L")
+        extrema = mask.getextrema()
+        if not extrema or extrema[1] == 0:
+            raise StarbridgeError(
+                "蒙版图未包含任何可重绘区域（全黑或裁切后为空），未提交局部重绘。"
+            )
+        output = io.BytesIO()
+        mask.save(output, format="PNG")
+        if output.tell() > MAX_REFERENCE_BYTES:
+            raise ValueError("Prepared mask exceeds 20 MB")
+        return base64.b64encode(output.getvalue()).decode("ascii")
+    except StarbridgeError:
+        raise
+    except (
+        ValueError,
+        IndexError,
+        OSError,
+        TypeError,
+        AttributeError,
+        Image.DecompressionBombError,
+    ) as error:
+        raise StarbridgeError(
+            "蒙版图必须是有效的静态 PNG、JPEG 或 WebP 图片，且不超过 20 MB。"
         ) from error
 
 
@@ -381,10 +518,27 @@ async def prepare_starbridge_request(
     params.pop("use_coords", None)
     if action == "img2img":
         params["image"] = await asyncio.to_thread(
-            _image, payload.get("image", ""), (width, height)
+            _image, payload.get("image", ""), (width, height), fit=True
         )
         params.setdefault("strength", 0.7)
         params.setdefault("noise", 0)
+    elif action == "infill":
+        raw_image = payload.get("image") or params.get("image") or ""
+        raw_mask = payload.get("mask") or params.get("mask") or ""
+        if not raw_image or not raw_mask:
+            raise StarbridgeError("局部重绘（infill）必须同时提供原图与蒙版图。")
+        params["image"] = await asyncio.to_thread(
+            _image, raw_image, (width, height), fit=True
+        )
+        params["mask"] = await asyncio.to_thread(
+            prepare_infill_mask,
+            raw_mask,
+            (width, height),
+            invert_alpha=bool(payload.get("invert_mask_alpha", False)),
+        )
+        params.setdefault("strength", 0.7)
+        params.setdefault("noise", 0)
+        params.setdefault("add_original_image", True)
     elif action != "generate":
         raise StarbridgeError("当前操作未提供对应的原生请求参数。")
     if precise:
