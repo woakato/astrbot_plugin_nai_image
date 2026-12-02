@@ -48,6 +48,7 @@ after(async () => {
 async function withPanel(settings, callback) {
   const context = await browser.newContext({
     viewport: { width: settings.width || 1440, height: 1000 },
+    ...(settings.reducedMotion ? { reducedMotion: "reduce" } : {}),
   });
   context.setDefaultTimeout(5000);
   try {
@@ -113,6 +114,11 @@ async function withPanel(settings, callback) {
           height: 1216,
           thumbnail_b64,
           prompt_preview: `1girl, gallery sample ${index + 1}`,
+          source: (settings.gallerySources && settings.gallerySources[index]) || "",
+          workflow_kind:
+            settings.gallerySources && settings.gallerySources[index] === "companion"
+              ? "selfie"
+              : "",
         })),
         galleryFailures: settings.galleryFailures || 0,
       };
@@ -131,6 +137,7 @@ async function withPanel(settings, callback) {
             openai_models: [
               "nai-diffusion-4-5-full", "nai-diffusion-5-full", "nai-diffusion-5-curated",
             ],
+            ...(settings.configOverrides || {}),
           });
           if (endpoint.endsWith("/trial_status")) return wrap({
             available: true, key_loaded: true, used: 0, remaining: 3, max_uses: 3,
@@ -161,11 +168,15 @@ async function withPanel(settings, callback) {
               throw new Error("Gallery temporarily unavailable");
             }
             const query = String(body.query || "").trim().toLowerCase();
-            const filtered = query
-              ? state.gallery.filter((item) =>
-                  `${item.name} ${item.prompt_preview}`.toLowerCase().includes(query)
-                )
-              : state.gallery;
+            const sourceFilter = String(body.source || "").trim().toLowerCase();
+            const filtered = state.gallery.filter((item) => {
+              if (sourceFilter === "companion" && item.source !== "companion") return false;
+              if (sourceFilter === "standard" && item.source === "companion") return false;
+              if (query && !`${item.name} ${item.prompt_preview}`.toLowerCase().includes(query)) {
+                return false;
+              }
+              return true;
+            });
             return wrap({
               items: filtered.slice(body.offset, body.offset + body.limit),
               total: filtered.length,
@@ -178,6 +189,7 @@ async function withPanel(settings, callback) {
           if (endpoint.endsWith("/gallery_image")) {
             if (settings.missingGalleryImage) throw new Error("图片已不存在");
             const index = Number(body.name.match(/\d+/)?.[0] || 1);
+            const matched = state.gallery.find((item) => item.name === body.name);
             return wrap({
               name: body.name,
               mime_type: "image/png",
@@ -192,6 +204,8 @@ async function withPanel(settings, callback) {
                 sampler: "k_dpmpp_2m_sde",
                 seed: 12345,
                 mode: "t2i",
+                ...(matched?.source ? { source: matched.source } : {}),
+                ...(matched?.workflow_kind ? { workflow_kind: matched.workflow_kind } : {}),
               },
             });
           }
@@ -199,7 +213,9 @@ async function withPanel(settings, callback) {
             state.gallery = state.gallery.filter((item) => item.name !== body.name);
             return wrap({ deleted: body.name });
           }
-          if (endpoint.endsWith("/grimoire_search")) return wrap({ items: [] });
+          if (endpoint.endsWith("/grimoire_search")) {
+            return wrap({ items: settings.grimoireItems || [] });
+          }
           if (endpoint.endsWith("/trial_generate") && settings.failTrial) {
             throw new Error("Trial failed");
           }
@@ -207,7 +223,8 @@ async function withPanel(settings, callback) {
             if (settings.holdGeneration) {
               await new Promise((resolve) => { state.releaseGeneration = resolve; });
             }
-            return [{ b64_json: png }];
+            const count = settings.generateCount || 1;
+            return Array.from({ length: count }, () => ({ b64_json: png }));
           }
           throw new Error(`Unexpected POST ${endpoint}`);
         },
@@ -215,12 +232,17 @@ async function withPanel(settings, callback) {
     }, { settings, png: png.toString("base64") });
     const page = await context.newPage();
     const errors = [];
+    const consoleErrors = [];
     page.on("pageerror", (error) => errors.push(error.message));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
     await page.goto(`${origin}/index.html`);
     await page.locator("#slotRows .slot-row").first().waitFor();
     await page.waitForFunction(() => !document.querySelector("#generateBtn").disabled);
     await callback(page);
     assert.deepEqual(errors, []);
+    assert.deepEqual(consoleErrors, []);
   } finally {
     await context.close();
   }
@@ -634,5 +656,244 @@ test("character and reference controls remain inside a 320px panel", async () =>
         path: path.join(process.env.PANEL_SCREENSHOT_DIR, "references-mobile.png"),
       });
     }
+  });
+});
+
+test("call_mode=openai initializes accurate Starbridge header status and survives reset", async () => {
+  await withPanel({
+    enabled: false,
+    wrapped: true,
+    configOverrides: {
+      call_mode: "openai",
+      image_gen_key: "未配置",
+      base_url: "https://nai.sta1n.cn",
+      openai_available: true,
+      openai_api_base_url: "https://api.starbridge.zone",
+      openai_api_model: "nai-diffusion-5-curated",
+      openai_reference_mode: "director",
+      openai_channels: [
+        {
+          id: "primary",
+          slot_label: "渠道 1",
+          name: "星桥",
+          base_url: "https://api.starbridge.zone",
+          configured: true,
+          has_key: true,
+          is_active: true,
+        },
+      ],
+    },
+  }, async (page) => {
+    assert.equal(await page.locator('[data-format="openai"]').evaluate((el) => el.classList.contains("active")), true);
+    const tokenText = await page.locator("#tokenBadge").textContent();
+    assert.match(tokenText, /API KEY: 已就绪/);
+    assert.match(tokenText, /星桥/);
+    assert.equal(await page.locator("#tokenBadge").evaluate((el) => el.classList.contains("badge-success")), true);
+    assert.equal(await page.locator("#baseUrlBadge").textContent(), "https://api.starbridge.zone");
+    assert.match(await page.locator("#headerEndpointSub").textContent(), /API\.STARBRIDGE\.ZONE/);
+    assert.equal(await page.locator("#model").inputValue(), "nai-diffusion-5-curated");
+
+    // Switching to direct mode updates header badges to direct token status
+    await page.locator('[data-format="direct"]').click();
+    assert.match(await page.locator("#tokenBadge").textContent(), /直连 TOKEN: 未配置/);
+    assert.equal(await page.locator("#baseUrlBadge").textContent(), "https://nai.sta1n.cn");
+
+    // Reset must return to configured call_mode ("openai"), NOT force "direct"
+    await page.locator("#resetBtn").click();
+    assert.equal(await page.locator('[data-format="openai"]').evaluate((el) => el.classList.contains("active")), true);
+    assert.match(await page.locator("#tokenBadge").textContent(), /API KEY: 已就绪/);
+    assert.equal(await page.locator("#size").inputValue(), "832x1216");
+  });
+});
+
+test("OpenAI mode hides direct (-8) costs, aligns samplers, and enforces V5 compatibility rules", async () => {
+  await withPanel({
+    enabled: false,
+    configOverrides: {
+      call_mode: "openai",
+      openai_api_model: "nai-diffusion-5-full",
+      openai_reference_mode: "vibe",
+    },
+  }, async (page) => {
+    const openaiSizeLabels = await page.locator("#size option").evaluateAll((opts) => opts.map((o) => o.textContent));
+    assert(openaiSizeLabels.every((label) => !/\(-\d+/.test(label)), JSON.stringify(openaiSizeLabels));
+
+    const openaiSamplers = await page.locator("#sampler option").evaluateAll((opts) => opts.map((o) => o.value));
+    assert(!openaiSamplers.includes("ddim"));
+    assert(openaiSamplers.includes("k_dpm_2") && openaiSamplers.includes("k_lms"));
+
+    // V5 locks noiseSchedule to karras and disables vibe ref mode
+    assert.equal(await page.locator("#noiseSchedule").inputValue(), "karras");
+    assert.equal(await page.locator('#noiseSchedule option[value="native"]').evaluate((o) => o.disabled), true);
+    assert.equal(await page.locator('#refMode option[value="vibe"]').evaluate((o) => o.disabled), true);
+    assert.equal(await page.locator("#refMode").inputValue(), "director");
+    assert.equal(await page.locator("#v5CompatNotice").isVisible(), true);
+
+    // Pure text2img still succeeds on V5 with 0 reference images
+    const body = await generate(page);
+    assert.equal(body.model, "nai-diffusion-5-full");
+    assert.equal(body.noise_schedule, "karras");
+
+    // Switching back to direct mode shows explicit "点" cost unit and restores ddim
+    await page.locator('[data-format="direct"]').click();
+    const directSizeLabels = await page.locator("#size option").evaluateAll((opts) => opts.map((o) => o.textContent));
+    assert(directSizeLabels.some((label) => /点\)/.test(label)), JSON.stringify(directSizeLabels));
+    const directSamplers = await page.locator("#sampler option").evaluateAll((opts) => opts.map((o) => o.value));
+    assert(directSamplers.includes("ddim"));
+    assert.equal(await page.locator("#v5CompatNotice").isVisible(), false);
+  });
+});
+
+test("Endfield contrast, .btn styling, zero sticky header overlap, and sticky action dock hold", async () => {
+  await withPanel({
+    width: 1440,
+    grimoireItems: [
+      {
+        title: "死库水",
+        volume: "第一卷",
+        category: "服装",
+        model_ver: "NAI5",
+        clean_tags: "school swimsuit, navy blue, athletic",
+      },
+    ],
+  }, async (page) => {
+    await page.locator("#grimQuery").fill("死库水");
+    await page.locator("#btnGrimSearch").click();
+    await page.locator(".grimoire-item").first().waitFor();
+
+    const audit = await page.evaluate(() => {
+      const parseRgb = (cssColor) => {
+        const m = cssColor.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+        return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [255, 255, 255];
+      };
+      const lum = ([r, g, b]) => {
+        const lin = [r, g, b].map((c) => {
+          const v = c / 255;
+          return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+      };
+      const contrast = (fg, bg) => {
+        const l1 = lum(parseRgb(fg));
+        const l2 = lum(parseRgb(bg));
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      };
+
+      const grimCard = document.querySelector(".grimoire-item");
+      const grimTitle = document.querySelector(".grimoire-item-title");
+      const grimMeta = document.querySelector(".grimoire-item-meta");
+      const grimBg = getComputedStyle(grimCard).backgroundColor;
+
+      const header = document.querySelector(".app-header");
+      const resultCard = document.querySelector(".result-card");
+      const actionDock = document.querySelector(".action-bar-container");
+      const activeFmt = document.querySelector(".format-toggle-btn.active");
+      const saveSlotBtn = document.querySelector("#btnSlotSave");
+      const grimBtn = document.querySelector("#btnGrimSearch");
+
+      return {
+        titleContrast: contrast(getComputedStyle(grimTitle).color, grimBg),
+        metaContrast: contrast(getComputedStyle(grimMeta).color, grimBg),
+        headerHeight: header.getBoundingClientRect().height,
+        resultCardTop: parseFloat(getComputedStyle(resultCard).top),
+        dockPosition: getComputedStyle(actionDock).position,
+        activeFmtBorder: getComputedStyle(activeFmt).borderColor,
+        saveBtnCursor: getComputedStyle(saveSlotBtn).cursor,
+        saveBtnFlexGrow: getComputedStyle(saveSlotBtn).flexGrow,
+        grimBtnFlexGrow: getComputedStyle(grimBtn).flexGrow,
+      };
+    });
+
+    assert(audit.titleContrast >= 7.0, `Expected grimoire title contrast >= 7.0, got ${audit.titleContrast}`);
+    assert(audit.metaContrast >= 4.5, `Expected grimoire meta contrast >= 4.5, got ${audit.metaContrast}`);
+    assert(audit.resultCardTop >= audit.headerHeight, `Sticky monitor overlaps header: ${JSON.stringify(audit)}`);
+    assert.equal(audit.dockPosition, "sticky");
+    assert.equal(audit.activeFmtBorder, "rgb(20, 21, 23)");
+    assert.equal(audit.saveBtnCursor, "pointer");
+    assert.equal(audit.saveBtnFlexGrow, "0");
+    assert.equal(audit.grimBtnFlexGrow, "0");
+  });
+});
+
+test("quick negative prompt UC drawer syncs bidirectionally with #negative", async () => {
+  await withPanel({}, async (page) => {
+    await page.locator("#promptUcDrawer summary").click();
+    await page.locator("#quickNegative").fill("lowres, extra fingers, watermark");
+    assert.equal(await page.locator("#negative").inputValue(), "lowres, extra fingers, watermark");
+    assert.equal(await page.locator("#quickNegativeBadge").textContent(), "已填 3 词");
+
+    const body = await generate(page);
+    assert.equal(body.negative, "lowres, extra fingers, watermark");
+
+    await page.locator("#quickClearNegative").click();
+    assert.equal(await page.locator("#quickNegative").inputValue(), "");
+    assert.equal(await page.locator("#negative").inputValue(), "");
+    assert.equal(await page.locator("#quickNegativeBadge").textContent(), "默认系统词集");
+  });
+});
+
+test("upgraded lightbox supports keyboard nav/Esc and result card sends image to references", async () => {
+  await withPanel({ generateCount: 2 }, async (page) => {
+    await generate(page);
+    await page.locator(".result-item img").first().click();
+    await page.locator(".lightbox").waitFor();
+    assert.equal(await page.locator(".lightbox-counter").textContent(), "1 / 2");
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await page.locator(".lightbox-counter").textContent(), "2 / 2");
+    await page.keyboard.press("ArrowLeft");
+    assert.equal(await page.locator(".lightbox-counter").textContent(), "1 / 2");
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator(".lightbox").count(), 0);
+
+    // One-click send generated image to OpenAI reference images
+    await page.locator(".result-item-action-ref").first().click({ force: true });
+    assert.equal(await page.locator('[data-format="openai"]').evaluate((el) => el.classList.contains("active")), true);
+    await page.locator("#refGrid .ref-item").first().waitFor();
+    assert.equal(await page.locator("#refCountTag").textContent(), "1 / 8");
+  });
+});
+
+test("contour engine respects prefers-reduced-motion and pauses during gallery overlay", async () => {
+  await withPanel({ reducedMotion: true }, async (page) => {
+    const startFrames = await page.evaluate(() => window.__endfieldContour.frameCount);
+    const reduced = await page.evaluate(() => window.__endfieldContour.reducedMotion);
+    assert.equal(reduced, true);
+    assert.equal(startFrames, 1);
+    await page.waitForTimeout(250);
+    const afterFrames = await page.evaluate(() => window.__endfieldContour.frameCount);
+    assert.equal(afterFrames, startFrames);
+  });
+
+  await withPanel({ galleryCount: 2 }, async (page) => {
+    await page.locator("#galleryBtn").click();
+    await page.locator("#galleryDialog[open]").waitFor();
+    await page.waitForTimeout(150);
+    assert.equal(await page.evaluate(() => window.__endfieldContour.paused), true);
+    await page.locator("#galleryClose").click();
+  });
+});
+
+test("gallery source filter, companion badge, and use-as-reference work cleanly", async () => {
+  await withPanel({
+    galleryCount: 3,
+    gallerySources: ["companion", "", "companion"],
+    wrapped: true,
+  }, async (page) => {
+    await page.locator("#galleryBtn").click();
+    await page.waitForFunction(() => document.querySelectorAll(".gallery-item").length === 3);
+    assert.equal(await page.locator(".gallery-source-badge").count(), 2);
+    assert.equal(await page.locator("#galleryCountBadge").textContent(), "3");
+
+    await page.locator('#gallerySourceFilter [data-source="companion"]').click();
+    await page.waitForFunction(() => document.querySelectorAll(".gallery-item").length === 2);
+
+    await page.locator(".gallery-image-btn").first().click();
+    await page.locator("#galleryViewer:not(.hidden)").waitFor();
+    assert.match(await page.locator("#galleryMetaList").textContent(), /来源: 陪伴生图/);
+
+    await page.locator("#galleryUseAsRef").click();
+    assert.equal(await page.locator("#galleryDialog").isVisible(), false);
+    assert.equal(await page.locator('[data-format="openai"]').evaluate((el) => el.classList.contains("active")), true);
+    await page.locator("#refGrid .ref-item").first().waitFor();
   });
 });
