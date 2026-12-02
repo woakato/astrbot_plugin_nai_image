@@ -27,6 +27,8 @@ _SAFE_METADATA_KEYS = (
     "transport",
     "reference_mode",
     "reference_count",
+    "source",
+    "workflow_kind",
 )
 _SIDECAR_SUFFIXES = (".prompt.txt", ".yaml", ".json")
 
@@ -82,7 +84,11 @@ def _read_saved_metadata(history_dir: Path, image_name: str) -> dict[str, Any]:
 
 
 def list_gallery_images(
-    history_dir: Path, offset: int, limit: int, query: str = ""
+    history_dir: Path,
+    offset: int,
+    limit: int,
+    query: str = "",
+    source: str = "",
 ) -> dict[str, Any]:
     """List one page of saved images with small JPEG thumbnails.
 
@@ -91,6 +97,7 @@ def list_gallery_images(
         offset: Number of newest records to skip.
         limit: Maximum number of records to return.
         query: Optional case-insensitive filter matched against prompt or filename.
+        source: Optional origin filter (e.g. ``"companion"`` or ``"standard"``).
 
     Returns:
         Gallery records, filtered/total record counts and pagination values.
@@ -110,16 +117,30 @@ def list_gallery_images(
 
     clean_query = str(query or "").strip()
     tokens = [tok.casefold() for tok in clean_query.split() if tok]
+    clean_source = str(source or "").strip().casefold()
 
-    filtered: list[tuple[Any, Path, str]] = []
-    if tokens:
+    filtered: list[tuple[Any, Path, str, dict[str, Any] | None]] = []
+    if tokens or clean_source:
         for stat, image_path in records:
-            prompt = _read_saved_prompt(history_dir, image_path.name)
-            haystack = f"{image_path.name}\n{prompt}".casefold()
-            if all(tok in haystack for tok in tokens):
-                filtered.append((stat, image_path, prompt))
+            meta: dict[str, Any] | None = None
+            if clean_source:
+                meta = _read_saved_metadata(history_dir, image_path.name)
+                item_source = str(meta.get("source") or "").strip().casefold()
+                if clean_source in {"standard", "other", "panel"}:
+                    if item_source == "companion":
+                        continue
+                elif item_source != clean_source:
+                    continue
+            if tokens:
+                prompt = _read_saved_prompt(history_dir, image_path.name)
+                haystack = f"{image_path.name}\n{prompt}".casefold()
+                if not all(tok in haystack for tok in tokens):
+                    continue
+            else:
+                prompt = ""
+            filtered.append((stat, image_path, prompt, meta))
     else:
-        filtered = [(stat, image_path, "") for stat, image_path in records]
+        filtered = [(stat, image_path, "", None) for stat, image_path in records]
 
     total = len(filtered)
     if not filtered:
@@ -128,13 +149,17 @@ def list_gallery_images(
         offset = ((total - 1) // limit) * limit
 
     items = []
-    for stat, image_path, cached_prompt in filtered[offset : offset + limit]:
+    for stat, image_path, cached_prompt, cached_meta in filtered[offset : offset + limit]:
         prompt = (
             cached_prompt
             if tokens
             else _read_saved_prompt(history_dir, image_path.name)
         )
-        meta = _read_saved_metadata(history_dir, image_path.name)
+        meta = (
+            cached_meta
+            if cached_meta is not None
+            else _read_saved_metadata(history_dir, image_path.name)
+        )
         item = {
             "name": image_path.name,
             "created_at": int(stat.st_mtime * 1000),
@@ -147,6 +172,8 @@ def list_gallery_images(
             ),
             "model": str(meta.get("model") or ""),
             "size": str(meta.get("size") or ""),
+            "source": str(meta.get("source") or ""),
+            "workflow_kind": str(meta.get("workflow_kind") or ""),
         }
         try:
             with Image.open(image_path) as image:
@@ -171,6 +198,7 @@ def list_gallery_images(
         "offset": offset,
         "limit": limit,
         "query": clean_query,
+        "source": clean_source,
     }
 
 
