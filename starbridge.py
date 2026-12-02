@@ -158,6 +158,60 @@ def _image(value: str, size: tuple[int, int] | None = None, *, precise=False) ->
         ) from error
 
 
+def prepare_infill_mask(
+    value: str, size: tuple[int, int], *, invert_alpha: bool = False
+) -> str:
+    """Validate and prepare a grayscale PNG mask for NovelAI native infill.
+
+    NovelAI's ``infill`` action treats white (255) as the region to repaint and
+    black (0) as the preserved region. When ``invert_alpha=True`` is passed for
+    OpenAI-style RGBA masks (transparent = repaint), the alpha channel is
+    inverted into that grayscale convention.
+    """
+    from PIL import Image, ImageOps
+
+    try:
+        if value.startswith("data:"):
+            value = value.split(",", 1)[1]
+        if len(value) > ((MAX_REFERENCE_BYTES + 2) // 3) * 4:
+            raise ValueError("Mask exceeds 20 MB")
+        raw = base64.b64decode(value, validate=True)
+        if len(raw) > MAX_REFERENCE_BYTES:
+            raise ValueError("Mask exceeds 20 MB")
+        with Image.open(io.BytesIO(raw)) as source:
+            if source.format not in {"PNG", "JPEG", "WEBP"}:
+                raise ValueError("Unsupported mask format")
+            if (
+                getattr(source, "n_frames", 1) != 1
+                or source.width * source.height > MAX_REFERENCE_PIXELS
+            ):
+                raise ValueError("Animated or oversized mask")
+            source.load()
+            if invert_alpha and "A" in source.getbands():
+                mask = ImageOps.invert(source.getchannel("A"))
+            else:
+                mask = source.convert("L")
+        if mask.size != size:
+            mask = mask.resize(size, Image.Resampling.NEAREST)
+        mask = mask.point(lambda px: 255 if px >= 128 else 0, mode="L")
+        output = io.BytesIO()
+        mask.save(output, format="PNG")
+        if output.tell() > MAX_REFERENCE_BYTES:
+            raise ValueError("Prepared mask exceeds 20 MB")
+        return base64.b64encode(output.getvalue()).decode("ascii")
+    except (
+        ValueError,
+        IndexError,
+        OSError,
+        TypeError,
+        AttributeError,
+        Image.DecompressionBombError,
+    ) as error:
+        raise StarbridgeError(
+            "蒙版图必须是有效的静态 PNG、JPEG 或 WebP 图片，且不超过 20 MB。"
+        ) from error
+
+
 def _validate_generation(params: dict, prompt: str, width: int, height: int) -> None:
     """Check the native generation contract before paid reference encoding."""
     if width < 64 or height < 64 or width % 64 or height % 64:
@@ -385,6 +439,21 @@ async def prepare_starbridge_request(
         )
         params.setdefault("strength", 0.7)
         params.setdefault("noise", 0)
+    elif action == "infill":
+        raw_image = payload.get("image") or params.get("image") or ""
+        raw_mask = payload.get("mask") or params.get("mask") or ""
+        if not raw_image or not raw_mask:
+            raise StarbridgeError("局部重绘（infill）必须同时提供原图与蒙版图。")
+        params["image"] = await asyncio.to_thread(_image, raw_image, (width, height))
+        params["mask"] = await asyncio.to_thread(
+            prepare_infill_mask,
+            raw_mask,
+            (width, height),
+            invert_alpha=bool(payload.get("invert_mask_alpha", False)),
+        )
+        params.setdefault("strength", 0.7)
+        params.setdefault("noise", 0)
+        params.setdefault("add_original_image", True)
     elif action != "generate":
         raise StarbridgeError("当前操作未提供对应的原生请求参数。")
     if precise:
