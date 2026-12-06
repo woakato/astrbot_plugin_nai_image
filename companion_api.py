@@ -22,7 +22,7 @@ from astrbot.api import logger
 from astrbot.api.star import StarTools
 
 from .command_args import normalize_image_size, normalize_image_style
-from .prompt_processing import normalize_prompt
+from .prompt_processing import normalize_prompt, split_prompt_segments
 
 if TYPE_CHECKING:
     from .main import NAIGenerateImagePlugin
@@ -173,6 +173,7 @@ class NAIImageCompanionExtensionAPI:
             or "自然语言模式（en）",
             "reference_supported": call_mode == "openai",
             "reference_mode": getattr(plugin, "openai_reference_mode", "vibe"),
+            "characters_supported": call_mode == "openai",
             "proxy_enabled": bool(getattr(plugin, "enable_proxy", True)),
             "bypass_system_proxy": bool(getattr(plugin, "bypass_system_proxy", True)),
             "proxy_online": plugin.proxy_runner is not None,
@@ -387,9 +388,16 @@ class NAIImageCompanionExtensionAPI:
             f"background={len(background)} prompt='{prepared_prompt[:60]}...'"
         )
 
-        negative = req.get("negative")
-        if not isinstance(negative, str) or not negative.strip():
-            negative = section_negative or None
+        negative, effective_negative = self._resolve_effective_negative(
+            req.get("negative"),
+            section_negative,
+            req.get("negative_mode"),
+        )
+        characters = (
+            self._resolve_characters(req, prompt_format=prompt_format)
+            if workflow_kind.casefold() not in {"edit", "mask_edit", "infill"}
+            else []
+        )
         # Companion owns its subject and clothing; render settings stay in NAI.
         subject_options: dict[str, Any] = (
             {"enable_template": False, "apply_outfit": False}
@@ -420,6 +428,8 @@ class NAIImageCompanionExtensionAPI:
                     "strength": strength,
                     "negative": negative,
                 }
+                if characters:
+                    openai_kwargs["characters"] = characters
                 if reference_mode_override is not None:
                     openai_kwargs["reference_mode"] = reference_mode_override
                 if not allow_fallback_references:
@@ -432,8 +442,21 @@ class NAIImageCompanionExtensionAPI:
                 img_bytes = images[0] if images else None
             else:
                 # 传统 GET 模式：文生图（nai.sta1n.cn）
+                direct_prompt = prepared_prompt
+                if characters:
+                    wrapped: list[str] = []
+                    blocks = [entry[0] for entry in characters[:2]]
+                    for idx, block in enumerate(blocks):
+                        if len(blocks) > 1:
+                            pos = "{位置左}" if idx == 0 else "{位置右}"
+                            wrapped.append("{人物 [" + block + "], " + pos + " 人物}")
+                        else:
+                            wrapped.append("{人物 [" + block + "] 人物}")
+                    direct_prompt = normalize_prompt(
+                        ", ".join([prepared_prompt] + wrapped)
+                    )
                 img_bytes, reason = await plugin._generate_one(
-                    prepared_prompt,
+                    direct_prompt,
                     style,
                     size,
                     negative=negative,
@@ -498,6 +521,8 @@ class NAIImageCompanionExtensionAPI:
             image_path=str(image_path),
             reference_path=reference_paths[0] if reference_paths else "",
         )
+        if isinstance(metadata, dict):
+            metadata = {**metadata, "effective_negative": effective_negative}
         note = "生成完成"
         self._note_generation(
             workflow_kind, prompt_format, style, size, str(image_path), True, note
@@ -653,6 +678,106 @@ class NAIImageCompanionExtensionAPI:
         if "nai" in configured:
             return _PROMPT_FORMAT_NAI
         return _PROMPT_FORMAT_NATURAL
+
+    def _resolve_effective_negative(
+        self,
+        raw_negative: Any,
+        section_negative: str,
+        negative_mode: Any,
+    ) -> tuple[str | None, str]:
+        """按陪伴联动 ``negative_mode`` 契约解析实际发送的反向提示词。
+
+        - ``merge``：保留插件全局/默认负面词，并将本轮排除项去重追加到末尾；
+        - ``replace``：完全使用本轮负面词替换插件默认负面词（为空时显式传 ``""``）；
+        - 未指定时保持旧版兼容语义（有值覆盖，无值回退插件全局默认）。
+        """
+        extra = (
+            raw_negative.strip()
+            if isinstance(raw_negative, str) and raw_negative.strip()
+            else str(section_negative or "").strip()
+        )
+        base = str(getattr(self._plugin, "negative", "") or "").strip()
+        mode = str(negative_mode or "").strip().casefold()
+        if mode == "merge":
+            if base and extra:
+                seen = {
+                    seg.strip().casefold()
+                    for seg in split_prompt_segments(base)
+                    if seg.strip()
+                }
+                appended: list[str] = []
+                for seg in split_prompt_segments(extra):
+                    token = seg.strip()
+                    if not token:
+                        continue
+                    key = token.casefold()
+                    if key not in seen:
+                        seen.add(key)
+                        appended.append(token)
+                merged = (
+                    f"{base.rstrip(', ')}, {', '.join(appended)}" if appended else base
+                )
+                return merged, merged
+            if base:
+                return None, base
+            return (extra or None), extra
+        if mode == "replace":
+            return extra, extra
+        resolved = extra or None
+        return resolved, (extra if extra else base)
+
+    @staticmethod
+    def _resolve_characters(
+        request: dict[str, Any], *, prompt_format: str
+    ) -> list[tuple[str, float, float]]:
+        """解析陪伴请求中的多角色分区描述与归一化坐标（最多 6 名角色）。"""
+        raw_chars = request.get("characters")
+        if not isinstance(raw_chars, (list, tuple)) or not raw_chars:
+            return []
+        staged: list[tuple[str, Any, Any]] = []
+        for entry in raw_chars[:6]:
+            if isinstance(entry, dict):
+                raw_prompt = entry.get("prompt")
+                raw_x = entry.get("x")
+                raw_y = entry.get("y")
+            elif isinstance(entry, (list, tuple)) and entry:
+                raw_prompt = entry[0]
+                raw_x = entry[1] if len(entry) > 1 else None
+                raw_y = entry[2] if len(entry) > 2 else None
+            else:
+                continue
+            c_prompt = (
+                normalize_prompt(str(raw_prompt or ""))
+                if prompt_format == _PROMPT_FORMAT_NAI
+                else _WHITESPACE_RE.sub(" ", str(raw_prompt or "")).strip()
+            )
+            if not c_prompt:
+                continue
+            staged.append((c_prompt, raw_x, raw_y))
+        total = len(staged)
+        if not total:
+            return []
+        resolved: list[tuple[str, float, float]] = []
+        for idx, (c_prompt, raw_x, raw_y) in enumerate(staged):
+            default_x = 0.5 if total == 1 else round((idx + 0.5) / total, 4)
+            x = default_x
+            if raw_x is not None and not isinstance(raw_x, bool):
+                try:
+                    fx = float(raw_x)
+                    if math.isfinite(fx):
+                        x = max(0.0, min(1.0, fx))
+                except (TypeError, ValueError):
+                    pass
+            y = 0.5
+            if raw_y is not None and not isinstance(raw_y, bool):
+                try:
+                    fy = float(raw_y)
+                    if math.isfinite(fy):
+                        y = max(0.0, min(1.0, fy))
+                except (TypeError, ValueError):
+                    pass
+            resolved.append((c_prompt, x, y))
+        return resolved
 
     @staticmethod
     def _resolve_reference_roles(request: dict[str, Any]) -> list[str]:

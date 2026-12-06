@@ -94,3 +94,88 @@ class CompanionPromptContractTests(unittest.TestCase):
         self.plugin._prepare_openai_prompt.assert_awaited_once_with(
             "1girl, silver hair", "custom", enable_template=False, apply_outfit=False
         )
+
+    def test_negative_mode_merge_and_replace_contracts(self):
+        self.plugin.negative = "{{bad anatomy}}, lowres, bad hands"
+        merged = asyncio.run(
+            self.api.generate_for_companion(
+                None,
+                {
+                    "prompt_text": "1girl, parted bangs",
+                    "negative": "blunt bangs, lowres, hime cut",
+                    "negative_mode": "merge",
+                },
+            )
+        )
+        expected_merged = "{{bad anatomy}}, lowres, bad hands, blunt bangs, hime cut"
+        self.assertEqual(
+            self.plugin._openai_generate.await_args.kwargs["negative"],
+            expected_merged,
+        )
+        self.assertEqual(
+            merged["metadata"]["effective_negative"],
+            expected_merged,
+        )
+
+        replaced_empty = asyncio.run(
+            self.api.generate_for_companion(
+                None,
+                {
+                    "prompt_text": "1girl, solo",
+                    "negative": "",
+                    "negative_mode": "replace",
+                },
+            )
+        )
+        self.assertEqual(
+            self.plugin._openai_generate.await_args.kwargs["negative"],
+            "",
+        )
+        self.assertEqual(replaced_empty["metadata"]["effective_negative"], "")
+
+    def test_multi_character_partition_coordinates_and_edit_skip(self):
+        self.plugin.image_gen_key = ""
+        self.plugin.openai_api_base_url = "https://api.starbridge.zone"
+        self.plugin.openai_api_key = "sk-test"
+        self.plugin.base_url = "https://nai.sta1n.cn"
+        self.plugin.proxy_runner = None
+        self.plugin.proxy_port = 8765
+        self.plugin._session = SimpleNamespace(closed=False)
+        self.assertTrue(self.api.status()["characters_supported"])
+
+        asyncio.run(
+            self.api.generate_for_companion(
+                None,
+                {
+                    "prompt_text": "1girl, 1boy, underground parking",
+                    "characters": [
+                        {"prompt": "1girl, 1.3::twintails::"},
+                        {"prompt": "1boy, dark trench coat", "x": 0.72, "y": 0.52},
+                    ],
+                },
+            )
+        )
+        self.assertEqual(
+            self.plugin._openai_generate.await_args.kwargs["characters"],
+            [
+                ("1girl, 1.3::twintails::", 0.25, 0.5),
+                ("1boy, dark trench coat", 0.72, 0.52),
+            ],
+        )
+
+        self.plugin._openai_generate.reset_mock()
+        asyncio.run(
+            self.api.generate_for_companion(
+                None,
+                {
+                    "workflow_kind": "edit",
+                    "prompt_text": "adjust lighting",
+                    "characters": [{"prompt": "1girl"}],
+                },
+            )
+        )
+        self.assertNotIn("characters", self.plugin._openai_generate.await_args.kwargs)
+
+
+if __name__ == "__main__":
+    unittest.main()
