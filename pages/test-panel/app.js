@@ -148,6 +148,7 @@
   let galleryAllTotal = 0;
   let galleryQuery = "";
   let gallerySource = "";
+  let gallerySourceSupported = false;
   let gallerySearchTimer = null;
   let galleryItems = [];
   let galleryIndex = -1;
@@ -384,8 +385,8 @@
       }
 
       if (isKeyRidge) {
-        ctx.strokeStyle = "rgba(168, 146, 0, 0.34)";
-        ctx.lineWidth = 1.35;
+        ctx.strokeStyle = "rgba(11, 110, 117, 0.18)";
+        ctx.lineWidth = 1.2;
       } else if (isMajorLine) {
         ctx.strokeStyle = "rgba(20, 21, 23, 0.14)";
         ctx.lineWidth = 1.05;
@@ -2483,11 +2484,45 @@
       galleryIndex < 0 || absoluteIndex >= galleryTotal - 1;
   }
 
+  function detectGallerySourceCapability(data, items) {
+    if (!data || typeof data !== "object") return false;
+    if (data.supports_source_filter === false || data.source_filter_supported === false) {
+      return false;
+    }
+    if (
+      data.supports_source_filter === true ||
+      data.source_filter_supported === true ||
+      (Array.isArray(data.supported_sources) && data.supported_sources.length > 0) ||
+      typeof data.source === "string"
+    ) {
+      return true;
+    }
+    return Array.isArray(items) && items.some(
+      (item) =>
+        item &&
+        typeof item === "object" &&
+        typeof item.source === "string" &&
+        item.source.trim().length > 0
+    );
+  }
+
+  function syncGallerySourceFilterUI(supported) {
+    gallerySourceSupported = Boolean(supported);
+    if (!gallerySourceSupported) {
+      gallerySource = "";
+    }
+    if (!els.gallerySourceFilter) return;
+    els.gallerySourceFilter.classList.toggle("hidden", !gallerySourceSupported);
+    Array.from(els.gallerySourceFilter.querySelectorAll(".gallery-source-btn")).forEach((b) => {
+      b.classList.toggle("is-active", (b.dataset.source || "") === gallerySource);
+    });
+  }
+
   async function getGalleryPage(offset, request) {
     const bridge = await getBridge();
     const payload = { offset, limit: GALLERY_PAGE_SIZE };
     if (galleryQuery) payload.query = galleryQuery;
-    if (gallerySource) payload.source = gallerySource;
+    if (gallerySourceSupported && gallerySource) payload.source = gallerySource;
     const data = unwrapData(await bridge.apiPost("test_panel/gallery", payload)) || {};
     if (request !== galleryRequest || !els.galleryDialog.open) return null;
     return data;
@@ -2619,6 +2654,13 @@
       const data = await getGalleryPage(offset, request);
       if (!data) return;
       const items = Array.isArray(data.items) ? data.items : [];
+      const explicitUnsupported =
+        data.supports_source_filter === false || data.source_filter_supported === false;
+      const detectedSourceSupport = detectGallerySourceCapability(data, items);
+      syncGallerySourceFilterUI(
+        !explicitUnsupported &&
+          (detectedSourceSupport || (gallerySourceSupported && Boolean(gallerySource || galleryQuery)))
+      );
       galleryTotal = Number(data.total) || 0;
       galleryAllTotal = data.all_total != null ? Number(data.all_total) || 0 : galleryTotal;
       if (els.galleryCountBadge) {
@@ -2675,7 +2717,9 @@
       if (items.length) hide(els.galleryStatus);
       else els.galleryStatus.textContent = galleryQuery
         ? `未找到包含「${galleryQuery}」的图片`
-        : "还没有已保存的图片";
+        : gallerySource
+          ? "该来源分类下暂无图片"
+          : "还没有已保存的图片";
       els.galleryPageInfo.textContent =
         `${Math.floor(galleryOffset / GALLERY_PAGE_SIZE) + 1} / ${Math.max(1, Math.ceil(galleryTotal / GALLERY_PAGE_SIZE))}`;
       els.galleryPrev.disabled = galleryOffset === 0;
@@ -2844,6 +2888,7 @@
     }
     if (els.gallerySourceFilter) {
       els.gallerySourceFilter.addEventListener("click", (event) => {
+        if (!gallerySourceSupported) return;
         const btn = event.target.closest(".gallery-source-btn");
         if (!btn) return;
         const nextSource = btn.dataset.source || "";
@@ -2926,6 +2971,7 @@
       galleryItems = [];
       galleryIndex = -1;
       galleryCurrentImage = null;
+      syncGallerySourceFilterUI(false);
       els.galleryImageInfo.textContent = "";
       els.galleryOriginal.removeAttribute("src");
       els.galleryDownload.removeAttribute("href");
@@ -3182,7 +3228,7 @@
       const apply = document.createElement("button");
       apply.type = "button";
       const active = slotState.enabled && String(slot.id) === slotState.activeId;
-      apply.className = "btn btn-primary tactical-btn btn-slot-apply" + (active ? " is-active" : "");
+      apply.className = "btn btn-accent tactical-btn btn-slot-apply" + (active ? " is-active" : "");
       apply.textContent = active ? "全局生效" : "全局启用";
       apply.setAttribute("aria-pressed", String(active));
       apply.title = "保存槽位并将该画风设为全局默认";

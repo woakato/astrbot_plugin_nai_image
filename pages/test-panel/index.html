@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>NAI 生图控制终端 // ENDFIELD PROTOCOL</title>
-  <link rel="stylesheet" href="./app.css?v=3.1.0" />
+  <link rel="stylesheet" href="./app.css?v=3.1.1" />
 </head>
 <body>
   <!-- 终末地等高线动态地形 Canvas + 底部工业网格 -->
@@ -647,7 +647,7 @@
                 <button id="btnSlotAdd" type="button" class="btn btn-secondary tactical-btn">
                   <span class="btn-text-wrap"><span class="btn-main-text">＋ 新增槽位</span></span>
                 </button>
-                <button id="btnSlotSave" type="button" class="btn btn-primary tactical-btn">
+                <button id="btnSlotSave" type="button" class="btn btn-accent tactical-btn">
                   <span class="btn-text-wrap"><span class="btn-main-text">保存槽位</span></span>
                 </button>
                 <button id="btnSlotReset" type="button" class="btn btn-secondary tactical-btn">
@@ -719,7 +719,7 @@
                   type="text"
                   placeholder="中文关键词，如 死库水 / 旗袍 / 自拍 / 丝袜"
                 />
-                <button id="btnGrimSearch" type="button" class="btn btn-primary tactical-btn">
+                <button id="btnGrimSearch" type="button" class="btn btn-accent tactical-btn">
                   <span class="btn-text-wrap"><span class="btn-main-text">检索</span></span>
                 </button>
               </div>
@@ -825,7 +825,7 @@
         <input id="gallerySearch" type="search" class="input acrylic-input gallery-search-input" placeholder="按提示词或文件名搜索画廊…" aria-label="搜索画廊" />
         <button id="gallerySearchClear" type="button" class="btn-secondary tactical-btn btn-sm hidden">清除</button>
       </div>
-      <div id="gallerySourceFilter" class="gallery-source-filter" role="group" aria-label="图片来源筛选">
+      <div id="gallerySourceFilter" class="gallery-source-filter hidden" role="group" aria-label="图片来源筛选">
         <button type="button" class="gallery-source-btn is-active" data-source="">全部</button>
         <button type="button" class="gallery-source-btn" data-source="standard">面板 / 指令</button>
         <button type="button" class="gallery-source-btn" data-source="companion">陪伴生图</button>
@@ -885,6 +885,6 @@
     </div>
   </dialog>
 
-  <script src="./app.js?v=3.1.0"></script>
+  <script src="./app.js?v=3.1.1"></script>
 </body>
 </html>

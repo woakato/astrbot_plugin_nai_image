@@ -1,12 +1,57 @@
 // Run with: node --test tests/panel_ui.test.cjs (requires Playwright and Chromium).
 const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const http = require("node:http");
+const os = require("node:os");
 const path = require("node:path");
 const { after, before, test } = require("node:test");
 const { chromium } = require("playwright");
 
+const repoRoot = path.join(__dirname, "..");
 const panelDir = path.join(__dirname, "../pages/test-panel");
+
+function tryQueryRealPythonGallery() {
+  const candidates = [
+    process.env.PYTHON,
+    process.env.PYTHON_EXECUTABLE,
+    "python3",
+    "python",
+  ].filter(Boolean);
+  const pyScript = `
+import io, json, os, sys, tempfile
+from pathlib import Path
+from PIL import Image
+sys.path.insert(0, sys.argv[1])
+from gallery_service import list_gallery_images
+with tempfile.TemporaryDirectory() as tmp:
+    d = Path(tmp)
+    for i, src in enumerate(["companion", "panel"], start=1):
+        img = Image.new("RGB", (64, 80), (20, 208, 208))
+        p = d / f"nai_{i}.png"
+        img.save(p, format="PNG")
+        os.utime(p, (i * 1000, i * 1000))
+        p.with_suffix(".prompt.txt").write_text(f"1girl, real backend sample {i}", encoding="utf-8")
+        p.with_suffix(".yaml").write_text(f"tag: 1girl\\nsource: {src}\\nmodel: nai-diffusion-5-full\\n", encoding="utf-8")
+    data = list_gallery_images(d, 0, 12, "")
+    data["saving_enabled"] = True
+    print(json.dumps(data))
+`;
+  for (const exe of candidates) {
+    const res = spawnSync(exe, ["-c", pyScript, repoRoot], {
+      encoding: "utf8",
+      timeout: 10000,
+    });
+    if (res.status === 0 && res.stdout && res.stdout.trim().startsWith("{")) {
+      try {
+        return JSON.parse(res.stdout.trim());
+      } catch {
+        // try next interpreter
+      }
+    }
+  }
+  return null;
+}
 const png = Buffer.from(
   "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489" +
   "0000000d49444154789c626001000000ffff03000006000557bfabd40000000049454e44ae426082",
@@ -107,19 +152,27 @@ async function withPanel(settings, callback) {
         ],
         active: "1",
         usage: settings.usage || { enabled: false },
-        gallery: galleryImages.map((thumbnail_b64, index) => ({
-          name: `nai_${index + 1}.png`,
-          created_at: 1794787200000 + index * 1000,
-          width: 832,
-          height: 1216,
-          thumbnail_b64,
-          prompt_preview: `1girl, gallery sample ${index + 1}`,
-          source: (settings.gallerySources && settings.gallerySources[index]) || "",
-          workflow_kind:
-            settings.gallerySources && settings.gallerySources[index] === "companion"
-              ? "selfie"
-              : "",
-        })),
+        gallery: galleryImages.map((thumbnail_b64, index) => {
+          const item = {
+            name: `nai_${index + 1}.png`,
+            created_at: 1794787200000 + index * 1000,
+            size_bytes: 1024,
+            width: 832,
+            height: 1216,
+            thumbnail_b64,
+            prompt_preview: `1girl, gallery sample ${index + 1}`,
+            model: "nai-diffusion-5-full",
+            size: "832x1216",
+          };
+          if (!settings.omitGallerySource) {
+            item.source = (settings.gallerySources && settings.gallerySources[index]) || "";
+            item.workflow_kind =
+              settings.gallerySources && settings.gallerySources[index] === "companion"
+                ? "selfie"
+                : "";
+          }
+          return item;
+        }),
         galleryFailures: settings.galleryFailures || 0,
       };
       window.__panelTest = state;
@@ -167,8 +220,27 @@ async function withPanel(settings, callback) {
               state.galleryFailures--;
               throw new Error("Gallery temporarily unavailable");
             }
+            if (settings.realGalleryPayload) {
+              const payload = structuredClone(settings.realGalleryPayload);
+              const query = String(body.query || "").trim().toLowerCase();
+              const items = query
+                ? payload.items.filter((item) =>
+                    `${item.name} ${item.prompt_preview}`.toLowerCase().includes(query)
+                  )
+                : payload.items;
+              return wrap({
+                ...payload,
+                items: items.slice(body.offset || 0, (body.offset || 0) + (body.limit || 12)),
+                total: items.length,
+                offset: body.offset || 0,
+                limit: body.limit || 12,
+                query,
+              });
+            }
             const query = String(body.query || "").trim().toLowerCase();
-            const sourceFilter = String(body.source || "").trim().toLowerCase();
+            const sourceFilter = settings.omitGallerySource
+              ? ""
+              : String(body.source || "").trim().toLowerCase();
             const filtered = state.gallery.filter((item) => {
               if (sourceFilter === "companion" && item.source !== "companion") return false;
               if (sourceFilter === "standard" && item.source === "companion") return false;
@@ -177,14 +249,19 @@ async function withPanel(settings, callback) {
               }
               return true;
             });
-            return wrap({
+            const response = {
               items: filtered.slice(body.offset, body.offset + body.limit),
               total: filtered.length,
               all_total: state.gallery.length,
               offset: body.offset,
               limit: body.limit,
+              query,
               saving_enabled: settings.historyEnabled !== false,
-            });
+            };
+            if (settings.galleryResponseExtra && typeof settings.galleryResponseExtra === "object") {
+              Object.assign(response, settings.galleryResponseExtra);
+            }
+            return wrap(response);
           }
           if (endpoint.endsWith("/gallery_image")) {
             if (settings.missingGalleryImage) throw new Error("图片已不存在");
@@ -798,6 +875,7 @@ test("Endfield contrast, .btn styling, zero sticky header overlap, and sticky ac
         resultCardTop: parseFloat(getComputedStyle(resultCard).top),
         dockPosition: getComputedStyle(actionDock).position,
         activeFmtBorder: getComputedStyle(activeFmt).borderColor,
+        activeFmtShadow: getComputedStyle(activeFmt).boxShadow,
         saveBtnCursor: getComputedStyle(saveSlotBtn).cursor,
         saveBtnFlexGrow: getComputedStyle(saveSlotBtn).flexGrow,
         grimBtnFlexGrow: getComputedStyle(grimBtn).flexGrow,
@@ -808,7 +886,8 @@ test("Endfield contrast, .btn styling, zero sticky header overlap, and sticky ac
     assert(audit.metaContrast >= 4.5, `Expected grimoire meta contrast >= 4.5, got ${audit.metaContrast}`);
     assert(audit.resultCardTop >= audit.headerHeight, `Sticky monitor overlaps header: ${JSON.stringify(audit)}`);
     assert.equal(audit.dockPosition, "sticky");
-    assert.equal(audit.activeFmtBorder, "rgb(20, 21, 23)");
+    assert.equal(audit.activeFmtBorder, "rgba(11, 110, 117, 0.32)");
+    assert(audit.activeFmtShadow.includes("rgb(20, 208, 208)"), `Expected cyan inset bar, got ${audit.activeFmtShadow}`);
     assert.equal(audit.saveBtnCursor, "pointer");
     assert.equal(audit.saveBtnFlexGrow, "0");
     assert.equal(audit.grimBtnFlexGrow, "0");
@@ -881,8 +960,17 @@ test("gallery source filter, companion badge, and use-as-reference work cleanly"
   }, async (page) => {
     await page.locator("#galleryBtn").click();
     await page.waitForFunction(() => document.querySelectorAll(".gallery-item").length === 3);
+    assert.equal(await page.locator("#gallerySourceFilter").isVisible(), true);
     assert.equal(await page.locator(".gallery-source-badge").count(), 2);
     assert.equal(await page.locator("#galleryCountBadge").textContent(), "3");
+
+    await page.locator('#gallerySourceFilter [data-source="companion"]').click();
+    await page.waitForFunction(() => document.querySelectorAll(".gallery-item").length === 2);
+
+    // Switching to standard keeps the filter bar visible even when returned items have empty source
+    await page.locator('#gallerySourceFilter [data-source="standard"]').click();
+    await page.waitForFunction(() => document.querySelectorAll(".gallery-item").length === 1);
+    assert.equal(await page.locator("#gallerySourceFilter").isVisible(), true);
 
     await page.locator('#gallerySourceFilter [data-source="companion"]').click();
     await page.waitForFunction(() => document.querySelectorAll(".gallery-item").length === 2);
@@ -896,4 +984,242 @@ test("gallery source filter, companion badge, and use-as-reference work cleanly"
     assert.equal(await page.locator('[data-format="openai"]').evaluate((el) => el.classList.contains("active")), true);
     await page.locator("#refGrid .ref-item").first().waitFor();
   });
+});
+
+test("cross-stack gallery contract hides source filter when backend lacks source support", async () => {
+  const realPayload = tryQueryRealPythonGallery();
+  const scenarios = [
+    { name: "main-schema-no-source", settings: { galleryCount: 2, omitGallerySource: true, wrapped: true } },
+    ...(realPayload
+      ? [{ name: "live-python-gallery_service", settings: { realGalleryPayload: realPayload, wrapped: true } }]
+      : []),
+  ];
+
+  for (const scenario of scenarios) {
+    await withPanel(scenario.settings, async (page) => {
+      assert.equal(await page.locator("#gallerySourceFilter").evaluate((el) => el.classList.contains("hidden")), true);
+      await page.locator("#galleryBtn").click();
+      await page.waitForFunction(() => document.querySelectorAll(".gallery-item").length === 2);
+      assert.equal(
+        await page.locator("#gallerySourceFilter").isVisible(),
+        false,
+        `${scenario.name}: source filter must stay hidden when backend omits source`
+      );
+      const galleryCalls = await page.evaluate(() =>
+        window.__panelTest.calls.filter((call) => call.endpoint.endsWith("/gallery"))
+      );
+      assert(galleryCalls.length >= 1);
+      for (const call of galleryCalls) {
+        assert.equal(
+          Object.prototype.hasOwnProperty.call(call.body, "source"),
+          false,
+          `${scenario.name}: must not send unsupported source param: ${JSON.stringify(call.body)}`
+        );
+      }
+      await page.locator("#gallerySearch").fill("sample 1");
+      await page.waitForFunction(() => document.querySelectorAll(".gallery-item").length === 1);
+      assert.equal(await page.locator("#gallerySourceFilter").isVisible(), false);
+      await page.locator("#galleryClose").click();
+    });
+  }
+});
+
+test("cross-stack gallery contract activates source filter when backend declares source support", async () => {
+  await withPanel({
+    galleryCount: 2,
+    omitGallerySource: true,
+    galleryResponseExtra: { source: "" },
+    wrapped: true,
+  }, async (page) => {
+    await page.locator("#galleryBtn").click();
+    await page.waitForFunction(() => document.querySelectorAll(".gallery-item").length === 2);
+    assert.equal(await page.locator("#gallerySourceFilter").isVisible(), true);
+    await page.locator('#gallerySourceFilter [data-source="companion"]').click();
+    await page.waitForFunction(() =>
+      window.__panelTest.calls.some(
+        (call) => call.endpoint.endsWith("/gallery") && call.body.source === "companion"
+      )
+    );
+    await page.locator("#galleryClose").click();
+  });
+});
+
+test("Apple-style cyan palette removes all 7 solid black blocks and restricts yellow to primary CTA", async () => {
+  await withPanel({
+    width: 1440,
+    galleryCount: 2,
+    gallerySources: ["companion", "panel"],
+    generateCount: 2,
+    wrapped: true,
+    configOverrides: {
+      call_mode: "openai",
+      openai_available: true,
+      openai_api_base_url: "https://api.starbridge.zone",
+      openai_api_model: "nai-diffusion-5-full",
+      openai_channels: [
+        {
+          id: "primary",
+          slot_label: "渠道 1",
+          name: "星桥",
+          base_url: "https://api.starbridge.zone",
+          configured: true,
+          has_key: true,
+          is_active: true,
+        },
+      ],
+    },
+  }, async (page) => {
+    // Wait for initial 180ms toggle CSS transition to settle
+    await page.waitForTimeout(240);
+    const parseRgba = (cssColor) => {
+      const m = String(cssColor || "").match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+      return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])] : [255, 255, 255, 1];
+    };
+    const isSolidBlack = (cssColor) => {
+      const [r, g, b, a] = parseRgba(cssColor);
+      return a >= 0.7 && r <= 40 && g <= 40 && b <= 45;
+    };
+    const isSignalYellow = (cssColor) => {
+      const [r, g, b, a] = parseRgba(cssColor);
+      return a >= 0.7 && r >= 230 && g >= 210 && b <= 40;
+    };
+
+    // Main page elements (Items #1, #2, #6, #7 + CTA check)
+    const mainStyles = await page.evaluate(() => {
+      const pick = (sel) => {
+        const el = document.querySelector(sel);
+        if (!el) return null;
+        const s = getComputedStyle(el);
+        return { bg: s.backgroundColor, color: s.color, border: s.borderColor, shadow: s.boxShadow };
+      };
+      return {
+        cardNumBox: pick(".card-num-box"),
+        cardNumber: pick(".card-number"),
+        galleryEntry: pick("#galleryBtn"),
+        compatTag: pick(".compat-notice-tag"),
+        formatActive: pick(".format-toggle-btn.active"),
+        channelActive: pick(".channel-toggle-btn.active"),
+        generateBtn: pick("#generateBtn"),
+        tokenBadge: pick("#tokenBadge"),
+        headerTag: pick(".header-tag"),
+        emptyBadge: pick(".empty-badge"),
+        slotSaveBtn: pick("#btnSlotSave"),
+        grimSearchBtn: pick("#btnGrimSearch"),
+      };
+    });
+
+    assert(!isSolidBlack(mainStyles.cardNumBox.bg), `Item #1 card-num-box must not be black: ${mainStyles.cardNumBox.bg}`);
+    assert.equal(mainStyles.cardNumber.color, "rgb(11, 110, 117)");
+    assert(!isSolidBlack(mainStyles.galleryEntry.bg), `Item #2 galleryBtn must not be black: ${mainStyles.galleryEntry.bg}`);
+    assert(!isSolidBlack(mainStyles.compatTag.bg), `Item #6 compat-notice-tag must not be black: ${mainStyles.compatTag.bg}`);
+    assert.equal(mainStyles.compatTag.color, "rgb(11, 110, 117)");
+    assert.equal(mainStyles.formatActive.border, "rgba(11, 110, 117, 0.32)");
+    assert(mainStyles.formatActive.shadow.includes("rgb(20, 208, 208)"));
+    assert.equal(mainStyles.channelActive.border, "rgba(11, 110, 117, 0.32)");
+    assert(mainStyles.channelActive.shadow.includes("rgb(20, 208, 208)"));
+
+    // Yellow strictly reserved for primary execute CTA
+    assert(isSignalYellow(mainStyles.generateBtn.bg), `Primary CTA should keep signal yellow: ${mainStyles.generateBtn.bg}`);
+    for (const key of ["tokenBadge", "headerTag", "emptyBadge", "slotSaveBtn", "grimSearchBtn"]) {
+      assert(!isSignalYellow(mainStyles[key].bg), `${key} must not use signal yellow: ${mainStyles[key].bg}`);
+    }
+
+    // Gallery elements (Items #3 & #4)
+    await page.locator("#galleryBtn").click();
+    await page.waitForFunction(() => document.querySelectorAll(".gallery-item").length === 2);
+    await page.locator('#gallerySourceFilter [data-source="companion"]').click();
+    await page.waitForFunction(() => document.querySelectorAll(".gallery-item").length === 1);
+    await page.waitForTimeout(200);
+    const galleryStyles = await page.evaluate(() => {
+      const activeBtn = document.querySelector(".gallery-source-btn.is-active");
+      const badge = document.querySelector(".gallery-source-badge");
+      return {
+        filterActive: {
+          bg: getComputedStyle(activeBtn).backgroundColor,
+          color: getComputedStyle(activeBtn).color,
+          border: getComputedStyle(activeBtn).borderColor,
+        },
+        sourceBadge: {
+          bg: getComputedStyle(badge).backgroundColor,
+          color: getComputedStyle(badge).color,
+          border: getComputedStyle(badge).borderColor,
+        },
+      };
+    });
+    assert(!isSolidBlack(galleryStyles.filterActive.bg), `Item #3 active filter must not be black: ${galleryStyles.filterActive.bg}`);
+    assert.equal(galleryStyles.filterActive.color, "rgb(11, 110, 117)");
+    assert(!isSolidBlack(galleryStyles.sourceBadge.bg), `Item #4 source badge must not be black: ${galleryStyles.sourceBadge.bg}`);
+    assert.equal(galleryStyles.sourceBadge.color, "rgb(11, 110, 117)");
+    await page.locator("#galleryClose").click();
+
+    // Lightbox close button (Item #5)
+    await generate(page);
+    await page.locator(".result-item img").first().click();
+    await page.locator(".lightbox-close").waitFor();
+    const lbCloseBg = await page.locator(".lightbox-close").evaluate((el) => getComputedStyle(el).backgroundColor);
+    assert(!isSolidBlack(lbCloseBg), `Item #5 lightbox-close must not be black: ${lbCloseBg}`);
+    await page.keyboard.press("Escape");
+  });
+});
+
+test("sticky action dock clearance prevents overlapping DIRECTIVES_ENCODING and last form card", async () => {
+  for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    await withPanel({
+      width: vp.width,
+      configOverrides: {
+        call_mode: "openai",
+        openai_available: true,
+        openai_api_base_url: "https://api.starbridge.zone",
+        openai_api_model: "nai-diffusion-5-full",
+      },
+    }, async (page) => {
+      await page.setViewportSize(vp);
+      await page.waitForTimeout(100);
+
+      // Verify bottom padding exceeds sticky dock height
+      const clearance = await page.evaluate(() => {
+        const main = document.querySelector(".app-main");
+        const dock = document.querySelector(".sticky-action-dock");
+        return {
+          paddingBottom: parseFloat(getComputedStyle(main).paddingBottom),
+          dockHeight: dock.getBoundingClientRect().height,
+        };
+      });
+      assert(
+        clearance.paddingBottom > clearance.dockHeight,
+        `Viewport ${vp.width}x${vp.height}: paddingBottom (${clearance.paddingBottom}) must exceed dockHeight (${clearance.dockHeight})`
+      );
+
+      // Scrolling DIRECTIVES_ENCODING card into view must leave zero overlap with sticky dock
+      const directivesGeom = await page.evaluate(() => {
+        const card = Array.from(document.querySelectorAll(".config-section > .card"))[1];
+        card.scrollIntoView({ block: "end", behavior: "instant" });
+        const dock = document.querySelector(".sticky-action-dock");
+        return {
+          cardBottom: card.getBoundingClientRect().bottom,
+          dockTop: dock.getBoundingClientRect().top,
+        };
+      });
+      assert(
+        directivesGeom.cardBottom <= directivesGeom.dockTop + 0.5,
+        `Viewport ${vp.width}x${vp.height}: DIRECTIVES_ENCODING overlaps dock: ${JSON.stringify(directivesGeom)}`
+      );
+
+      // Scrolling last form card (02 SPEC / V5 SPEC) into view must leave zero overlap with sticky dock
+      const lastCardGeom = await page.evaluate(() => {
+        const cards = Array.from(document.querySelectorAll(".config-section > .card"));
+        const lastCard = cards[cards.length - 1];
+        lastCard.scrollIntoView({ block: "end", behavior: "instant" });
+        const dock = document.querySelector(".sticky-action-dock");
+        return {
+          cardBottom: lastCard.getBoundingClientRect().bottom,
+          dockTop: dock.getBoundingClientRect().top,
+        };
+      });
+      assert(
+        lastCardGeom.cardBottom <= lastCardGeom.dockTop + 0.5,
+        `Viewport ${vp.width}x${vp.height}: last form card overlaps dock: ${JSON.stringify(lastCardGeom)}`
+      );
+    });
+  }
 });
