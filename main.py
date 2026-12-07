@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import html
 import json
 import math
 import mimetypes
@@ -18,7 +19,7 @@ from aiohttp import web
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, MessageChain, filter
 from astrbot.api.message_components import Image as Img
-from astrbot.api.message_components import Plain
+from astrbot.api.message_components import Plain, Reply
 from astrbot.api.star import Context, Star, StarTools, register
 from astrbot.api.web import error_response, json_response
 from astrbot.api.web import request as web_request
@@ -79,6 +80,7 @@ if __package__:
         native_error,
         normalize_starbridge_response,
         prepare_starbridge_request,
+        validate_infill_mask_bytes,
     )
     from .usage_stats import (
         STATS_FILE_NAME,
@@ -93,6 +95,7 @@ else:
         parse_image_command,
         strip_image_command_prefix,
     )
+    from companion_api import NAIImageCompanionExtensionAPI
     from gallery_service import (
         delete_gallery_image,
         list_gallery_images,
@@ -139,6 +142,7 @@ else:
         native_error,
         normalize_starbridge_response,
         prepare_starbridge_request,
+        validate_infill_mask_bytes,
     )
     from usage_stats import (
         STATS_FILE_NAME,
@@ -532,6 +536,8 @@ def _format_generate_error(reason: str) -> str:
         "empty_response": "📭 上游返回 200 但内容为空，可能是接口限流或临时异常。",
         "invalid_response": "📭 上游响应不是有效 JSON，请检查接口地址是否正确或查看日志。",
         "no_reference_image": "🖼 该操作需要输入一张源图片（参考图/待处理图），请先提供图片。",
+        "mask_without_source_image": "🖼 局部重绘需要有效的原图文件，原图缺失或不可读，未发起生图。",
+        "empty_infill_mask": "🎭 局部重绘蒙版为空、格式无效或未包含可重绘区域（全黑），未发起生图。",
         "connect_failed": "🔌 无法连接生图站点，请检查站点地址或网络。",
         "exception": "💥 生图过程发生未捕获异常，请查看 AstrBot 日志获取详情。",
     }
@@ -1154,6 +1160,8 @@ class NAIGenerateImagePlugin(Star):
             self.upstream_billing_sync_interval = 10
         self._upstream_billing_task: asyncio.Task | None = None
         self._upstream_billing_last_error = ""
+        self._companion_cleanup_task: asyncio.Task | None = None
+        self._companion_cleanup_interval_seconds: int = 6 * 3600
         self.openai_active_channel: str = (
             str(config.get("openai_active_channel") or "primary").strip().casefold()
         )
@@ -1327,8 +1335,13 @@ class NAIGenerateImagePlugin(Star):
         ):
             self.companion_prompt_format = "自然语言模式（en）"
         try:
+            _raw_retention = config.get("companion_image_retention_days")
             self.companion_image_retention_days: int = max(
-                0, min(3650, int(config.get("companion_image_retention_days") or 30))
+                0,
+                min(
+                    3650,
+                    30 if _raw_retention in (None, "") else int(_raw_retention),
+                ),
             )
         except (TypeError, ValueError):
             self.companion_image_retention_days = 30
@@ -2560,6 +2573,30 @@ class NAIGenerateImagePlugin(Star):
                 logger.warning(f"{LOG_TAG} [billing] 余额同步异常: {exc!r}")
             await asyncio.sleep(interval)
 
+    async def _companion_maintenance_loop(self) -> None:
+        """定时清理超期的陪伴直连临时图片，避免 companion_images 目录无限堆积。"""
+
+        interval = max(
+            60,
+            int(getattr(self, "_companion_cleanup_interval_seconds", 6 * 3600) or 6 * 3600),
+        )
+        logger.info(
+            f"{LOG_TAG} [companion] 定时清理任务启动 | "
+            f"retention={self.companion_image_retention_days}d interval={interval}s"
+        )
+        while True:
+            try:
+                result = await self.extension_api.maintenance(None)
+                if isinstance(result, dict) and result.get("removed_files", 0) > 0:
+                    logger.info(
+                        f"{LOG_TAG} [companion] 定时清理完成 | {result.get('note', '')}"
+                    )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning(f"{LOG_TAG} [companion] 定时清理异常: {exc!r}")
+            await asyncio.sleep(interval)
+
     async def _usage_stats_payload(self, days: int = 30) -> dict[str, Any]:
         """构造用量统计快照（聊天指令与面板图表共用）。"""
 
@@ -2843,10 +2880,21 @@ class NAIGenerateImagePlugin(Star):
                     "需要传统 GET 直连模式、已配置 image_gen_key 且开启用量统计"
                 )
 
+        # 8) 陪伴直连临时图片定时清理：避免下游未主动调用 maintenance() 时目录无限堆积。
+        if self.enable_companion_link and self.companion_image_retention_days > 0:
+            if (
+                self._companion_cleanup_task is None
+                or self._companion_cleanup_task.done()
+            ):
+                self._companion_cleanup_task = asyncio.create_task(
+                    self._companion_maintenance_loop()
+                )
+
         logger.info(
             f"{LOG_TAG} [initialize] 阶段完成 | token={'OK' if self.image_gen_key else 'MISSING'} | "
             f"proxy={'UP' if self.proxy_runner else ('OFF' if not self.enable_proxy else 'DOWN')} | "
             f"billing_sync={'ON' if self._upstream_billing_task else 'OFF'} | "
+            f"companion_cleanup={'ON' if self._companion_cleanup_task else 'OFF'} | "
             f"trial_key={'OK' if self._trial_key else 'N/A'} "
             f"trial_used={self._trial_usage_count}/{TRIAL_MAX_USES}"
         )
@@ -2865,6 +2913,15 @@ class NAIGenerateImagePlugin(Star):
             except Exception as e:
                 logger.warning(f"{LOG_TAG} [terminate] 停止余额同步任务异常: {e!r}")
             self._upstream_billing_task = None
+        if getattr(self, "_companion_cleanup_task", None) is not None:
+            self._companion_cleanup_task.cancel()
+            try:
+                await self._companion_cleanup_task
+            except asyncio.CancelledError:
+                pass
+            except Exception as e:
+                logger.warning(f"{LOG_TAG} [terminate] 停止陪伴图片清理任务异常: {e!r}")
+            self._companion_cleanup_task = None
         try:
             await self._stop_proxy_server()
         except Exception as e:
@@ -3237,6 +3294,11 @@ class NAIGenerateImagePlugin(Star):
         characters: Sequence[tuple[str, float, float]] | None = None,
         channel: str | None = None,
         allow_fallback_references: bool = True,
+        mask_image_path: str | None = None,
+        mask_image_bytes: bytes | None = None,
+        invert_mask_alpha: bool = False,
+        source: str | None = None,
+        workflow_kind: str | None = None,
     ) -> tuple[list[bytes], str]:
         """官方 /ai/ 协议生图（文生图 / 图生图 / 参考图 / 图片处理），支持主备渠道切换。"""
         import json
@@ -3286,22 +3348,27 @@ class NAIGenerateImagePlugin(Star):
             try:
                 file = Path(text)
                 if file.is_file():
-                    ref_bytes_list.append(await asyncio.to_thread(file.read_bytes))
+                    raw_ref = await asyncio.to_thread(file.read_bytes)
+                    if raw_ref:
+                        ref_bytes_list.append(raw_ref)
             except Exception as exc:
                 logger.warning(
                     f"{LOG_TAG} [openai_generate] 读取参考图失败: "
                     f"{type(exc).__name__}: {exc}"
                 )
 
+        mask_requested = mask_image_bytes is not None or bool(
+            str(mask_image_path or "").strip()
+        )
         ref_mode = (reference_mode or self.openai_reference_mode or "vibe").casefold()
         if ref_mode not in ("img2img", "vibe", "director"):
             ref_mode = "vibe"
         if (is_director or ref_mode == "director") and not ref_bytes_list:
             # 兜底参考图：director 模式且请求未带图时（聊天指令/陪伴联动），
-            # 按设置里的文件顺序全部启用直至上限；director-tools 仍需显式
-            # 提供待处理图。请求显式禁用兜底（如纯风景/纯改图）时跳过注入。
+            # 按设置里的文件顺序全部启用直至上限；director-tools 与局部重绘
+            # 仍需显式提供待处理源图。请求显式禁用兜底（如纯风景/纯改图）时跳过注入。
             # 设置页上传的文件存的是相对插件数据目录的路径，绝对路径原样使用。
-            if not is_director and allow_fallback_references:
+            if not is_director and allow_fallback_references and not mask_requested:
                 _data_dir = StarTools.get_data_dir(PLUGIN_NAME)
                 for _fb_path in self.openai_director_fallback_images:
                     if len(ref_bytes_list) >= OPENAI_MAX_REFERENCE_IMAGES:
@@ -3342,15 +3409,52 @@ class NAIGenerateImagePlugin(Star):
             )
             ref_bytes_list = ref_bytes_list[:OPENAI_MAX_REFERENCE_IMAGES]
 
-        # img2img 要求源图与目标尺寸严格一致，否则上游直接拒绝，且数组仅以
+        mask_raw: bytes | None = (
+            bytes(mask_image_bytes)
+            if isinstance(mask_image_bytes, (bytes, bytearray)) and mask_image_bytes
+            else None
+        )
+        if mask_raw is None and mask_image_path:
+            _mask_text = str(mask_image_path).strip()
+            if _mask_text:
+                try:
+                    _mask_file = Path(_mask_text)
+                    if _mask_file.is_file():
+                        mask_raw = await asyncio.to_thread(_mask_file.read_bytes)
+                except Exception as exc:
+                    logger.warning(
+                        f"{LOG_TAG} [openai_generate] 读取蒙版图失败: "
+                        f"{type(exc).__name__}: {exc}"
+                    )
+
+        if mask_raw and not ref_bytes_list and not is_director:
+            return [], "mask_without_source_image"
+        if mask_requested and not is_director:
+            if not ref_bytes_list:
+                return [], "mask_without_source_image"
+            if not mask_raw:
+                return [], "empty_infill_mask"
+            mask_valid, mask_err = await asyncio.to_thread(
+                validate_infill_mask_bytes,
+                mask_raw,
+                invert_alpha=bool(invert_mask_alpha),
+            )
+            if not mask_valid:
+                logger.warning(
+                    f"{LOG_TAG} [openai_generate] 蒙版图校验未通过: {mask_err}"
+                )
+                return [], "empty_infill_mask"
+
+        # img2img / infill 要求源图与目标尺寸严格一致，否则上游直接拒绝，且数组仅以
         # 第一张作为主输入图（§5.3）；vibe / director 不强制比例，但上游适配
         # 器同样按 §10 契约校验参考图（最大边 1920、面积 3686400），超限会报
         # "image dimensions exceed the maximum allowed size"，因此超限图片先
         # 等比缩小（不放大、不重编码合规图）。
-        is_edit = bool(ref_bytes_list) and ref_mode == "img2img" and not is_director
+        is_infill = bool(mask_raw and ref_bytes_list and not is_director)
+        is_edit = bool(ref_bytes_list) and (ref_mode == "img2img" or is_infill) and not is_director
         if is_edit and len(ref_bytes_list) > 1:
             logger.info(
-                f"{LOG_TAG} [openai_generate] img2img 仅支持单张主输入图，"
+                f"{LOG_TAG} [openai_generate] {'infill' if is_infill else 'img2img'} 仅支持单张主输入图，"
                 f"已忽略多余 {len(ref_bytes_list) - 1} 张参考图"
             )
             ref_bytes_list = ref_bytes_list[:1]
@@ -3543,9 +3647,23 @@ class NAIGenerateImagePlugin(Star):
         if model:
             payload["model"] = model
 
+        mask_b64 = ""
+        if is_infill and mask_raw is not None:
+            mask_b64 = "data:image/png;base64," + base64.b64encode(mask_raw).decode()
+
         if is_director:
             payload["action"] = director_action
             parameters = {"image": image_b64, "width": target_w, "height": target_h}
+        elif is_infill:
+            payload["action"] = "infill"
+            payload["image"] = image_b64
+            payload["mask"] = mask_b64
+            if invert_mask_alpha:
+                payload["invert_mask_alpha"] = True
+            if _scalar_strength is not None:
+                parameters["strength"] = _scalar_strength
+            if noise is not None:
+                parameters["noise"] = max(0.0, min(1.0, float(noise)))
         elif is_edit:
             payload["action"] = "img2img"
             payload["image"] = image_b64
@@ -3613,6 +3731,8 @@ class NAIGenerateImagePlugin(Star):
 
         if is_director:
             mode_desc = f"director/{director_action}"
+        elif is_infill:
+            mode_desc = "infill"
         elif is_edit:
             mode_desc = "img2img"
         elif ref_uris and ref_mode == "director":
@@ -3625,7 +3745,11 @@ class NAIGenerateImagePlugin(Star):
         requested_count = base_payload["n"]
         last_reason = "openai_not_configured"
         vibe_will_charge = bool(
-            ref_uris and ref_mode == "vibe" and not is_director and not is_edit
+            ref_uris
+            and ref_mode == "vibe"
+            and not is_director
+            and not is_edit
+            and not is_infill
         )
         _fallback_statuses = {401, 403, 429, 502, 503}
 
@@ -3892,6 +4016,8 @@ class NAIGenerateImagePlugin(Star):
                 if ref_uris:
                     if is_director:
                         reference_mode_label = f"director-tools/{director_action}"
+                    elif is_infill:
+                        reference_mode_label = "infill"
                     elif is_edit:
                         reference_mode_label = "img2img"
                     else:
@@ -3900,6 +4026,10 @@ class NAIGenerateImagePlugin(Star):
                     generation_parameters["reference_count"] = len(ref_uris)
                     if not is_director:
                         generation_parameters["reference_strengths"] = ref_strength_values
+                if source and str(source).strip():
+                    generation_parameters["source"] = str(source).strip()[:40]
+                if workflow_kind and str(workflow_kind).strip():
+                    generation_parameters["workflow_kind"] = str(workflow_kind).strip()[:40]
                 if char_entries:
                     generation_parameters["characters"] = [
                         {"prompt": c_prompt, "x": c_x, "y": c_y}
@@ -4393,6 +4523,12 @@ class NAIGenerateImagePlugin(Star):
             if not isinstance(raw_query, str):
                 raise ValueError("Expected a string query")
             query = raw_query.strip()[:120]
+            raw_source = body.get("source", "")
+            if raw_source is None:
+                raw_source = ""
+            if not isinstance(raw_source, str):
+                raise ValueError("Expected a string source")
+            source = raw_source.strip().casefold()[:40]
         except (TypeError, ValueError, OverflowError):
             return error_response("画廊分页参数无效", status_code=400)
         try:
@@ -4402,6 +4538,7 @@ class NAIGenerateImagePlugin(Star):
                 offset,
                 limit,
                 query,
+                source,
             )
         except OSError as exc:
             logger.warning(f"{LOG_TAG} [gallery] Failed to list saved images: {exc!r}")
@@ -5810,6 +5947,8 @@ class NAIGenerateImagePlugin(Star):
         enable_template: bool | None = None,
         enable_translate: bool | str | None = None,
         apply_outfit: bool = True,
+        source: str | None = None,
+        workflow_kind: str | None = None,
     ) -> tuple[bytes | None, str]:
         """使用最终参数生成单张图片。
 
@@ -5928,6 +6067,10 @@ class NAIGenerateImagePlugin(Star):
             "nocache": 1,
             "noise_schedule": _noise,
         }
+        if source and str(source).strip():
+            generation_parameters["source"] = str(source).strip()[:40]
+        if workflow_kind and str(workflow_kind).strip():
+            generation_parameters["workflow_kind"] = str(workflow_kind).strip()[:40]
 
         # 直连通道固定为任务接口（/api/web/jobs）优先：支持 1-50 步、
         # 按「步数 × 画质」档位计价、失败退点；上游无该接口（404，自建
@@ -6836,74 +6979,307 @@ class NAIGenerateImagePlugin(Star):
         else:
             logger.info(f"{LOG_TAG} [cmd:image] 完成 | 成功 {success}/{n}")
 
-    def _interrogate_image_source(self, event: AstrMessageEvent, argument: str) -> str:
-        """Resolve a reference image from an explicit path/URL or message content.
+    @staticmethod
+    def _extract_cq_image(text: str) -> str:
+        """Extract the first image URL/path/file from a OneBot CQ:image code."""
+        if not text:
+            return ""
+        match = re.search(r"\[CQ:image,([^\]]+)\]", text, re.IGNORECASE)
+        if not match:
+            return ""
+        fields: dict[str, str] = {}
+        for part in match.group(1).split(","):
+            if "=" in part:
+                key, val = part.split("=", 1)
+                fields[key.strip().lower()] = val.strip()
+        for key in ("url", "path", "file"):
+            candidate = html.unescape(str(fields.get(key) or "").strip())
+            if candidate:
+                return candidate
+        return ""
 
-        Args:
-            event: Current message event containing optional image segments.
-            argument: Optional path or URL supplied after the command.
+    @classmethod
+    def _component_kind(cls, value: Any) -> str:
+        """Return a normalized lowercase type name for a message component."""
+        raw_type = getattr(value, "type", None)
+        if raw_type is None:
+            return ""
+        token = (
+            getattr(raw_type, "value", None)
+            or getattr(raw_type, "name", None)
+            or str(raw_type)
+        )
+        return str(token or "").strip().lower().rsplit(".", 1)[-1]
 
-        Returns:
-            A URL, data URL, or local path accepted by the multimodal provider.
-        """
-        explicit = str(argument or "").strip().strip("\"'")
-        if explicit:
-            return explicit
+    @classmethod
+    def _extract_image_from_payload(
+        cls,
+        value: Any,
+        *,
+        include_reply: bool = True,
+        _seen: set[int] | None = None,
+        _depth: int = 0,
+    ) -> str:
+        """Recursively extract an image URL/path from components, dicts, or CQ text."""
+        if value is None or _depth > 12:
+            return ""
+        if isinstance(value, str):
+            return cls._extract_cq_image(value)
+        if isinstance(value, (bytes, bytearray, int, float, bool)):
+            return ""
+        seen = _seen if _seen is not None else set()
+        obj_id = id(value)
+        if obj_id in seen:
+            return ""
+        seen.add(obj_id)
+
+        if isinstance(value, (list, tuple)):
+            for item in value:
+                found = cls._extract_image_from_payload(
+                    item,
+                    include_reply=include_reply,
+                    _seen=seen,
+                    _depth=_depth + 1,
+                )
+                if found:
+                    return found
+            return ""
+
+        _IMAGE_ATTRS = (
+            "url",
+            "origin_url",
+            "path",
+            "file",
+            "src",
+            "image_path",
+            "file_path",
+        )
+
+        if isinstance(value, dict):
+            kind = str(value.get("type") or value.get("post_type") or "").strip().lower()
+            if not include_reply and kind == "reply":
+                return ""
+            data = value.get("data") if isinstance(value.get("data"), dict) else value
+            if kind == "image" or (
+                not kind and any(key in data for key in ("url", "path", "file", "src"))
+            ):
+                for key in _IMAGE_ATTRS:
+                    raw_cand = data.get(key)
+                    if isinstance(raw_cand, str):
+                        candidate = html.unescape(raw_cand.strip())
+                        if candidate:
+                            return candidate
+            if kind in ("text", "plain"):
+                text_val = data.get("text")
+                if isinstance(text_val, str):
+                    found = cls._extract_cq_image(text_val)
+                    if found:
+                        return found
+                return ""
+            if kind and kind not in ("image", "reply", "node", "nodes", "forward", "message"):
+                return ""
+            for key in (
+                "message",
+                "messages",
+                "raw_message",
+                "chain",
+                "content",
+                "nodes",
+                "data",
+            ):
+                nested = value.get(key)
+                if nested is not None and nested is not value:
+                    found = cls._extract_image_from_payload(
+                        nested,
+                        include_reply=include_reply,
+                        _seen=seen,
+                        _depth=_depth + 1,
+                    )
+                    if found:
+                        return found
+            return ""
+
+        kind = cls._component_kind(value)
+        if isinstance(value, Img) or kind == "image":
+            for attr in _IMAGE_ATTRS:
+                raw_cand = getattr(value, attr, None)
+                if isinstance(raw_cand, str):
+                    candidate = html.unescape(raw_cand.strip())
+                    if candidate:
+                        return candidate
+            return ""
+
+        if isinstance(value, Reply) or kind == "reply" or hasattr(value, "chain"):
+            if not include_reply:
+                return ""
+            chain = getattr(value, "chain", None)
+            if chain:
+                found = cls._extract_image_from_payload(
+                    chain,
+                    include_reply=True,
+                    _seen=seen,
+                    _depth=_depth + 1,
+                )
+                if found:
+                    return found
+            for text_attr in ("message_str", "text"):
+                text_val = getattr(value, text_attr, None)
+                if isinstance(text_val, str) and text_val:
+                    found = cls._extract_cq_image(text_val)
+                    if found:
+                        return found
+            return ""
+
+        if isinstance(value, Plain) or kind in ("plain", "text"):
+            text_val = getattr(value, "text", None)
+            if isinstance(text_val, str):
+                return cls._extract_cq_image(text_val)
+            return ""
+
+        if (
+            kind in ("node", "nodes", "forward")
+            or hasattr(value, "nodes")
+            or hasattr(value, "content")
+        ):
+            for nested_attr in ("nodes", "content"):
+                nested = getattr(value, nested_attr, None)
+                if nested is not None and nested is not value:
+                    found = cls._extract_image_from_payload(
+                        nested,
+                        include_reply=include_reply,
+                        _seen=seen,
+                        _depth=_depth + 1,
+                    )
+                    if found:
+                        return found
+            return ""
+
+        return cls._extract_cq_image(str(value or ""))
+
+    @classmethod
+    def _collect_reply_ids(cls, event: AstrMessageEvent) -> list[str]:
+        """Collect quoted message IDs from Reply components or raw OneBot payloads."""
         message_obj = getattr(event, "message_obj", None)
         roots = [
             getattr(message_obj, "message", None),
             getattr(message_obj, "raw_message", None),
         ]
+        found_ids: list[str] = []
+        seen_ids: set[str] = set()
+        seen_objs: set[int] = set()
 
-        def visit(value: Any) -> str:
+        def add_id(raw_id: Any) -> None:
+            if raw_id is None or isinstance(raw_id, bool):
+                return
+            text = str(raw_id).strip()
+            if text and text not in seen_ids:
+                seen_ids.add(text)
+                found_ids.append(text)
+
+        def walk(value: Any, depth: int = 0) -> None:
+            if value is None or depth > 12:
+                return
+            if isinstance(value, str):
+                for match in re.finditer(
+                    r"\[CQ:reply,([^\]]+)\]", value, re.IGNORECASE
+                ):
+                    for part in match.group(1).split(","):
+                        if "=" in part:
+                            key, val = part.split("=", 1)
+                            if key.strip().lower() == "id":
+                                add_id(val)
+                return
+            if isinstance(value, (bytes, bytearray, int, float, bool)):
+                return
+            obj_id = id(value)
+            if obj_id in seen_objs:
+                return
+            seen_objs.add(obj_id)
+
             if isinstance(value, (list, tuple)):
                 for item in value:
-                    found = visit(item)
-                    if found:
-                        return found
-                return ""
+                    walk(item, depth + 1)
+                return
             if isinstance(value, dict):
-                kind = str(value.get("type") or value.get("post_type") or "").lower()
+                kind = str(value.get("type") or "").strip().lower()
                 data = (
                     value.get("data") if isinstance(value.get("data"), dict) else value
                 )
-                if kind == "image" or any(
-                    key in data for key in ("url", "path", "file", "src")
-                ):
-                    for key in (
-                        "url",
-                        "origin_url",
-                        "path",
-                        "file",
-                        "src",
-                        "image_path",
-                        "file_path",
-                    ):
-                        candidate = str(data.get(key) or "").strip()
-                        if candidate:
-                            return candidate
-                for key in ("message", "messages", "content", "data"):
+                if kind == "reply":
+                    add_id(data.get("id"))
+                for key in ("message", "messages", "raw_message", "data"):
                     nested = value.get(key)
-                    if nested is not value:
-                        found = visit(nested)
-                        if found:
-                            return found
-                return ""
-            text = str(value or "")
-            match = re.search(r"\[CQ:image,([^\]]+)\]", text, re.IGNORECASE)
-            if match:
-                fields = dict(
-                    part.split("=", 1)
-                    for part in match.group(1).split(",")
-                    if "=" in part
-                )
-                return str(
-                    fields.get("url") or fields.get("path") or fields.get("file") or ""
-                ).strip()
-            return ""
+                    if nested is not None and nested is not value:
+                        walk(nested, depth + 1)
+                return
+            kind = cls._component_kind(value)
+            if isinstance(value, Reply) or kind == "reply":
+                add_id(getattr(value, "id", None))
 
         for root in roots:
-            found = visit(root)
+            walk(root)
+        return found_ids
+
+    def _interrogate_image_source(self, event: AstrMessageEvent, argument: str) -> str:
+        """Resolve a reference image from an explicit path/URL or message content.
+
+        Checks direct images in the current message first, then recurses into
+        quoted ``Reply`` chains / forward nodes and ``raw_message`` payloads.
+        """
+        explicit = str(argument or "").strip().strip("\"'")
+        if explicit:
+            return explicit
+        message_obj = getattr(event, "message_obj", None)
+        message_chain = getattr(message_obj, "message", None)
+        raw_message = getattr(message_obj, "raw_message", None)
+
+        # 1) Direct images in current message take precedence over quoted images.
+        found = self._extract_image_from_payload(message_chain, include_reply=False)
+        if found:
+            return found
+        # 2) Quoted images inside Reply.chain / forward nodes.
+        found = self._extract_image_from_payload(message_chain, include_reply=True)
+        if found:
+            return found
+        # 3) Raw adapter payload (e.g. OneBot dict / CQ-code string).
+        return self._extract_image_from_payload(raw_message, include_reply=True)
+
+    async def _resolve_interrogate_image_source(
+        self, event: AstrMessageEvent, argument: str
+    ) -> str:
+        """Resolve an image source from message content, with async Reply get_msg fallback."""
+        source = self._interrogate_image_source(event, argument)
+        if source:
+            return source
+
+        reply_ids = self._collect_reply_ids(event)
+        if not reply_ids:
+            return ""
+
+        bot = getattr(event, "bot", None)
+        api = getattr(bot, "api", None) if bot is not None else None
+        call_action = getattr(api, "call_action", None)
+        if not callable(call_action) and bot is not None:
+            call_action = getattr(bot, "call_action", None)
+        if not callable(call_action):
+            return ""
+
+        for reply_id in reply_ids:
+            msg_id: int | str = (
+                int(reply_id) if reply_id.lstrip("-").isdigit() else reply_id
+            )
+            try:
+                resp = await asyncio.wait_for(
+                    call_action("get_msg", message_id=msg_id),
+                    timeout=10,
+                )
+            except Exception as exc:
+                logger.warning(
+                    f"{LOG_TAG} [cmd:interrogate] 拉取引用消息失败 "
+                    f"(message_id={reply_id}): {type(exc).__name__}: {exc}"
+                )
+                continue
+            found = self._extract_image_from_payload(resp, include_reply=True)
             if found:
                 return found
         return ""
@@ -6924,7 +7300,7 @@ class NAIGenerateImagePlugin(Star):
         """Reverse-engineer a reference image into NAI tags using a vision model.
 
         Args:
-            event: Message containing an image or an explicit path/URL.
+            event: Message containing an image, a Reply to an image, or an explicit path/URL.
         """
         raw = str(event.message_str or "").strip()
         argument = re.sub(
@@ -6932,15 +7308,21 @@ class NAIGenerateImagePlugin(Star):
         ).strip()
         explicit_source, _, explicit_extra = argument.partition(" ")
         source = ""
+        is_explicit_file = False
+        if explicit_source:
+            try:
+                is_explicit_file = Path(explicit_source).expanduser().is_file()
+            except OSError:
+                is_explicit_file = False
         if explicit_source and (
             re.match(r"^(?:https?|data:|base64://)", explicit_source, re.IGNORECASE)
-            or Path(explicit_source).expanduser().is_file()
+            or is_explicit_file
         ):
             source = explicit_source
         else:
-            source = self._interrogate_image_source(event, "")
-            if not explicit_extra and explicit_source and source:
-                explicit_extra = explicit_source
+            source = await self._resolve_interrogate_image_source(event, "")
+            if argument and source:
+                explicit_extra = argument
         if not source:
             yield event.plain_result(
                 "请附带图片，或使用 /nai_interrogate <图片路径或URL> [补充要求]。"
