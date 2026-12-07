@@ -5,13 +5,13 @@
 
 /* ===== 核心设计令牌 (DESIGN TOKENS) ===== */
 :root {
-  /* 主操作强调黄（仅用于主按钮：启动生图） */
-  --edge-signal: #ffe600;
-  --edge-signal-rgb: 255, 230, 0;
-  --edge-signal-hover: #f5dc00;
-  --edge-signal-dark: #6b5d00;
-  --edge-signal-glow: rgba(255, 230, 0, 0.32);
-  --edge-signal-soft: rgba(255, 230, 0, 0.2);
+  /* 主强调黄（主按钮 + 状态/徽标/指示等强调位置；7 处装饰性黑底元素改用青色） */
+  --edge-signal: #fff500;
+  --edge-signal-rgb: 255, 245, 0;
+  --edge-signal-hover: #faee00;
+  --edge-signal-dark: #d9c700;
+  --edge-signal-glow: rgba(255, 245, 0, 0.45);
+  --edge-signal-soft: rgba(255, 245, 0, 0.2);
 
   /* 既有青色视觉体系与辅助色（全项达 WCAG AA+ 对比度） */
   --edge-cyan: #14d0d0;
@@ -38,7 +38,7 @@
   --edge-border-glass: rgba(20, 21, 23, 0.13);
   --edge-border-l1: rgba(20, 21, 23, 0.16);
   --edge-border-l2: rgba(20, 21, 23, 0.26);
-  --edge-border-accent: var(--edge-cyan-border);
+  --edge-border-accent: #fff500;
 
   /* 文字墨色 (Ink Typography — 最低对比度 >= 7.5:1) */
   --edge-ink-primary: #141517;
@@ -232,14 +232,8 @@ body::before {
   top: 0;
   left: 0;
   right: 0;
-  height: 2px;
-  background: linear-gradient(
-    90deg,
-    var(--edge-teal-ink) 0%,
-    var(--edge-cyan) 180px,
-    rgba(20, 208, 208, 0.18) 340px,
-    transparent 100%
-  );
+  height: 3px;
+  background: linear-gradient(90deg, var(--edge-signal) 0%, var(--edge-signal) 220px, rgba(255, 245, 0, 0.4) 360px, transparent 100%);
   border-radius: var(--radius-full);
 }
 
@@ -266,13 +260,13 @@ body::before {
 .logo-rhombus {
   width: 28px;
   height: 28px;
-  background: var(--edge-cyan-soft);
+  background: var(--edge-signal);
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--edge-cyan-border);
-  box-shadow: none;
+  border: 1px solid var(--edge-ink-primary);
+  box-shadow: 0 2px 8px var(--edge-signal-glow);
 }
 
 .logo-inner {
@@ -295,14 +289,14 @@ body::before {
   gap: 6px;
   font-family: var(--font-tech);
   font-size: 0.68rem;
-  color: var(--edge-teal-ink);
-  background: var(--edge-cyan-soft);
+  color: var(--edge-ink-primary);
+  background: var(--edge-signal);
   border: 1px solid var(--edge-cyan-border);
   padding: 2px 10px;
   font-weight: 700;
   width: fit-content;
   border-radius: var(--radius-full);
-  box-shadow: none;
+  box-shadow: 0 1px 4px var(--edge-signal-glow);
 }
 
 .pulse-indicator {
@@ -462,10 +456,10 @@ body::before {
 }
 
 .badge-tech-success {
-  background: var(--edge-cyan-soft);
-  color: var(--edge-teal-ink);
-  border: 1px solid var(--edge-cyan-border);
-  box-shadow: none;
+  background: var(--edge-signal);
+  color: var(--edge-ink-primary);
+  border: 1px solid var(--edge-ink-primary);
+  box-shadow: 0 2px 8px var(--edge-signal-glow);
 }
 
 .badge-error {
@@ -621,7 +615,7 @@ body::before {
 }
 
 .label-bracket {
-  color: var(--edge-teal-ink);
+  color: var(--edge-signal-dark);
   margin: 0 2px;
   font-weight: 800;
 }
@@ -697,7 +691,7 @@ body::before {
 .textarea:focus {
   background: #ffffff !important;
   border-color: var(--edge-teal-ink) !important;
-  box-shadow: 0 0 0 3px var(--edge-cyan-soft), 0 4px 12px rgba(11, 110, 117, 0.06);
+  box-shadow: 0 0 0 3px var(--edge-signal-soft), 0 4px 12px rgba(0, 0, 0, 0.05);
 }
 
 .textarea {
@@ -748,10 +742,10 @@ body::before {
 }
 
 .btn-link:hover {
-  background: var(--edge-cyan-soft);
-  border-color: var(--edge-cyan-border);
+  background: var(--edge-signal);
+  border-color: var(--edge-ink-primary);
   color: var(--edge-teal-ink);
-  box-shadow: none;
+  box-shadow: 0 2px 6px var(--edge-signal-glow);
 }
 
 .link-icon {
@@ -958,11 +952,11 @@ body::before {
 }
 
 .btn-secondary:hover {
-  background: var(--edge-cyan-soft);
-  color: var(--edge-teal-ink);
-  border-color: var(--edge-cyan-border);
+  background: var(--edge-signal);
+  color: var(--edge-ink-primary);
+  border-color: var(--edge-ink-primary);
   transform: translateY(-1px);
-  box-shadow: 0 3px 10px rgba(11, 110, 117, 0.08);
+  box-shadow: 0 4px 12px var(--edge-signal-glow);
 }
 
 .btn-secondary:hover .btn-icon-symbol {
@@ -1022,7 +1016,7 @@ body::before {
   font-family: var(--font-tech);
   font-size: 0.64rem;
   font-weight: 800;
-  background: var(--edge-cyan-soft);
+  background: var(--edge-signal);
   color: var(--edge-teal-ink);
   padding: 2px 8px;
   border-radius: var(--radius-full);
@@ -1141,7 +1135,7 @@ body::before {
   font-size: 0.7rem;
   font-weight: 800;
   color: var(--edge-teal-ink);
-  background: var(--edge-cyan-soft);
+  background: var(--edge-signal);
   padding: 3px 12px;
   border-radius: var(--radius-full);
   border: 1px solid var(--edge-cyan-border);
@@ -1193,7 +1187,7 @@ body::before {
 }
 
 .hex-block {
-  background: var(--edge-cyan-soft);
+  background: var(--edge-signal);
   border: 1px solid var(--edge-cyan-border);
   border-radius: var(--radius-xs);
   animation: ef-block-pulse 1.2s ease-in-out infinite;
@@ -1236,7 +1230,7 @@ body::before {
   font-size: 0.7rem;
   font-weight: 800;
   color: var(--edge-teal-ink);
-  background: var(--edge-cyan-soft);
+  background: var(--edge-signal);
   padding: 2px 10px;
   border-radius: var(--radius-full);
   border: 1px solid var(--edge-cyan-border);
@@ -1265,9 +1259,9 @@ body::before {
   top: 0;
   bottom: 0;
   width: 40%;
-  background: var(--edge-cyan);
+  background: var(--edge-signal);
   border-radius: var(--radius-full);
-  box-shadow: 0 0 8px var(--edge-cyan-soft);
+  box-shadow: 0 0 8px var(--edge-signal-glow);
   animation: ef-bar-slide 1.4s ease-in-out infinite alternate;
 }
 
@@ -1346,7 +1340,7 @@ body::before {
   margin-bottom: var(--space-4);
   border-radius: var(--radius-md);
   border: 1px solid var(--edge-border-glass);
-  border-left: 3px solid var(--edge-cyan);
+  border-left: 4px solid var(--edge-signal);
   overflow: hidden;
 }
 
@@ -1366,7 +1360,7 @@ body::before {
 .merge-dot {
   width: 6px;
   height: 6px;
-  background: var(--edge-teal-ink);
+  background: var(--edge-signal-dark);
   border-radius: var(--radius-full);
 }
 
@@ -1406,7 +1400,7 @@ body::before {
   flex-shrink: 0;
   width: 22px;
   height: 22px;
-  background: var(--edge-cyan-soft);
+  background: var(--edge-signal);
   border: 1px solid var(--edge-cyan-border);
   color: var(--edge-teal-ink);
   font-family: var(--font-tech);
@@ -1445,11 +1439,11 @@ body::before {
 }
 
 .merge-step-value.highlight {
-  background: var(--edge-cyan-soft);
-  border: 1px solid var(--edge-cyan-border);
+  background: #fffde0;
+  border: 1.5px solid var(--edge-signal-dark);
   color: var(--edge-ink-primary);
   font-weight: 700;
-  box-shadow: none;
+  box-shadow: 0 2px 8px var(--edge-signal-glow);
 }
 
 /* ===== 图片渲染结果展示 (RESULT GRID & CARDS) ===== */
@@ -1506,18 +1500,17 @@ body::before {
   position: absolute;
   top: 8px;
   left: 8px;
-  background-color: rgba(250, 250, 247, 0.9);
-  background-image: linear-gradient(var(--edge-cyan-soft), var(--edge-cyan-soft));
+  background-color: var(--edge-signal);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  color: var(--edge-teal-ink);
+  color: var(--edge-ink-primary);
   font-family: var(--font-tech);
   font-size: 0.7rem;
   font-weight: 800;
   padding: 3px 10px;
   border-radius: var(--radius-full);
-  border: 1px solid var(--edge-cyan-border);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+  border: 1px solid var(--edge-ink-primary);
+  box-shadow: 0 2px 6px var(--edge-signal-glow);
 }
 
 .result-item-actions {
@@ -1537,11 +1530,11 @@ body::before {
 }
 
 .result-item-action {
-  background: rgba(250, 250, 247, 0.92);
+  background: var(--edge-signal);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   color: var(--edge-ink-primary);
-  border: 1px solid var(--edge-cyan-border);
+  border: 1px solid var(--edge-ink-primary);
   font-family: var(--font-tech);
   font-size: 0.74rem;
   font-weight: 800;
@@ -1554,7 +1547,6 @@ body::before {
 
 .result-item-action:hover {
   background-color: rgba(255, 255, 255, 0.98);
-  background-image: linear-gradient(var(--edge-cyan-soft), var(--edge-cyan-soft));
   color: var(--edge-teal-ink);
   border-color: var(--edge-teal-ink);
   transform: translateY(-1px);
@@ -1593,7 +1585,7 @@ body::before {
   max-height: 80vh;
   object-fit: contain;
   border-radius: var(--radius-md);
-  border: 1px solid rgba(255, 255, 255, 0.32);
+  border: 2px solid var(--edge-signal);
   box-shadow: 0 12px 48px rgba(0, 0, 0, 0.48);
 }
 
@@ -1622,7 +1614,6 @@ body::before {
 
 .lightbox-close:hover {
   background-color: rgba(255, 255, 255, 0.96);
-  background-image: linear-gradient(var(--edge-cyan-soft), var(--edge-cyan-soft));
   color: var(--edge-teal-ink);
   border-color: var(--edge-cyan);
   box-shadow: 0 6px 20px rgba(11, 110, 117, 0.22);
@@ -2920,7 +2911,6 @@ body:has(.gallery-dialog[open]) {
   padding: 2px 8px;
   border-radius: var(--radius-full);
   background-color: rgba(250, 250, 247, 0.88);
-  background-image: linear-gradient(var(--edge-cyan-soft), var(--edge-cyan-soft));
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   border: 1px solid var(--edge-cyan-border);
