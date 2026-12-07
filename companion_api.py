@@ -79,8 +79,43 @@ _MAYBE_BILLED_MARKERS = ("可能计费", "可能已计费", "可能已扣费")
 # 陪伴请求中的主体/参考模式契约常量。
 _NON_CHARACTER_SUBJECT_MODES = frozenset({"scene_only", "edit_preserve"})
 _VALID_REFERENCE_MODES = frozenset({"img2img", "vibe", "director"})
-_VALID_NEGATIVE_MODES = frozenset({"merge", "replace"})
+_VALID_NEGATIVE_MODES = frozenset({"merge", "replace", "default"})
 _NEGATIVE_SPLIT_RE = re.compile(r"[,，\r\n]+")
+
+# 检测正向提示词中显式 NSFW / Explicit 标签（配合 Curated 变体模型给出诚实提示）。
+# 先剔除明确否定语境（如 "no nsfw" / "not explicit"）与 NAI 负权重抑制块（如 "-1::nsfw::"），
+# 避免误报正常安全提示词或仅出现在负向提示词中的过滤词。
+_NSFW_NEGATIVE_WEIGHT_RE = re.compile(
+    r"(?:^|[\s,，;；])-\d+(?:\.\d+)?::.*?::", re.IGNORECASE
+)
+_NSFW_NEGATED_PHRASE_RE = re.compile(
+    r"\b(?:no|not|non|without|avoid|never)[\s_-]+"
+    r"(?:nsfw|explicit|nude|naked|erotic|hentai|sex|uncensored|r-?18)\b",
+    re.IGNORECASE,
+)
+_NSFW_EXPLICIT_TAG_RE = re.compile(
+    r"(?<![a-z0-9_])(?:"
+    r"nsfw"
+    r"|rating\s*[:_]\s*(?:explicit|nsfw)"
+    r"|explicit"
+    r"|uncensored"
+    r"|r[-_]?18"
+    r"|hentai"
+    r"|erotic"
+    r"|naked"
+    r"|topless"
+    r"|bottomless"
+    r"|nipples?"
+    r"|pussy"
+    r"|penis"
+    r"|vaginal"
+    r"|fellatio"
+    r"|intercourse"
+    r"|sex"
+    r"|nude(?!\s+(?:lipstick|makeup|nails?|polish|beige|tone|palette|colou?r|shoes?|heels?))"
+    r")(?![a-z0-9_])",
+    re.IGNORECASE,
+)
 
 # 纯改图自动匹配原图比例的像素约束（保持在 NovelAI 标准计费面积上限内）。
 _EDIT_STANDARD_MAX_AREA = 1_048_576
@@ -133,6 +168,60 @@ def merge_negative_prompts(*parts: Any) -> str:
     return ", ".join(merged)
 
 
+def _normalize_model_name(model: Any) -> str:
+    """展开常见模型别名并规范化首尾空白，未知模型名原样保留。"""
+    raw = str(model or "").strip()
+    if not raw:
+        return ""
+    return MODEL_ALIASES.get(raw.casefold(), raw)
+
+
+def is_curated_model(model: Any) -> bool:
+    """判断生效模型名是否属于 NAI Curated（``*-curated``）安全变体。"""
+    normalized = _normalize_model_name(model)
+    return normalized.casefold().endswith("-curated")
+
+
+def has_nsfw_explicit_tags(*texts: Any) -> bool:
+    """检测正向提示词中是否包含显式 NSFW / Explicit 标签。
+
+    仅应传入正向提示词（及多角色正向 caption），不检查负向提示词；
+    明确否定语境（如 ``no nsfw`` / ``not explicit``）与 NAI 负权重抑制块
+    （如 ``-1::nsfw::``）不会被误判。
+    """
+    for value in texts:
+        if not isinstance(value, str):
+            continue
+        cleaned = value.strip()
+        if not cleaned:
+            continue
+        sanitized = _NSFW_NEGATIVE_WEIGHT_RE.sub(" ", cleaned)
+        sanitized = _NSFW_NEGATED_PHRASE_RE.sub(" ", sanitized)
+        if _NSFW_EXPLICIT_TAG_RE.search(sanitized):
+            return True
+    return False
+
+
+def _extract_request_negative(req: dict[str, Any]) -> tuple[bool, str]:
+    """从请求字典提取负向提示词（兼容 ``negative`` / ``uc`` / ``negative_prompt``）。
+
+    返回 ``(has_explicit_str, text)``：
+    - 存在非空字符串时按 ``negative`` > ``uc`` > ``negative_prompt`` 返回首个非空值；
+    - 仅存在显式空串（如 ``negative=""`` 或 ``uc=""``）时返回 ``(True, "")``，
+      便于 ``negative_mode="replace"`` 显式清空插件默认负向词；
+    - 均未提供字符串时返回 ``(False, "")``。
+    """
+    saw_str = False
+    for key in ("negative", "uc", "negative_prompt"):
+        value = req.get(key)
+        if isinstance(value, str):
+            saw_str = True
+            cleaned = value.strip()
+            if cleaned:
+                return True, cleaned
+    return saw_str, ""
+
+
 def resolve_companion_negative(
     req: dict[str, Any],
     *,
@@ -141,13 +230,18 @@ def resolve_companion_negative(
 ) -> tuple[str | None, str, str]:
     """按双端 ``negative_mode`` 契约解析传给底层生图的负向提示词。
 
+    同时支持请求字典中的 ``negative``、别名 ``uc``（NovelAI Undesired Content）
+    与 ``negative_prompt``。
+
     契约规则：
     - 未传 ``negative_mode`` 时默认 ``"replace"``（兼容旧版调用方）：有非空负面词时
       覆盖插件默认值；均为空时传 ``None`` 沿用插件自身 ``self.negative``。
+    - ``negative_mode == "default"``：显式沿用插件自身 ``self.negative``，忽略请求/分节
+      中的负向覆盖，返回 ``(None, plugin_negative, "default")``。
     - ``negative_mode == "merge"``：将插件自身 ``self.negative`` 与请求/分节负向词
       去重合并；若请求与分节均为空则传 ``None`` 原样沿用插件自身 ``self.negative``。
     - 显式 ``negative_mode == "replace"``：使用请求/分节负向词替代插件默认值；
-      若显式传入空串 ``negative=""`` 且无分节负面词，传 ``""`` 清空插件默认负面词。
+      若显式传入空串 ``negative=""`` / ``uc=""`` 且无分节负面词，传 ``""`` 清空插件默认负面词。
 
     Returns:
         ``(generator_negative_arg, effective_negative, effective_negative_mode)``。
@@ -160,11 +254,12 @@ def resolve_companion_negative(
     if not mode_explicit:
         normalized_mode = "replace"
 
-    raw_negative = req.get("negative")
-    has_str_negative = isinstance(raw_negative, str)
-    req_neg = raw_negative.strip() if has_str_negative else ""
+    has_str_negative, req_neg = _extract_request_negative(req)
     sec_neg = str(section_negative or "").strip()
     plug_neg = str(plugin_negative or "").strip()
+
+    if normalized_mode == "default":
+        return None, plug_neg, "default"
 
     if normalized_mode == "merge":
         extra = merge_negative_prompts(req_neg, sec_neg)
@@ -245,12 +340,12 @@ class NAIImageCompanionExtensionAPI:
                 )
                 or ""
             ).strip()
-        return MODEL_ALIASES.get(raw, raw)
+        return _normalize_model_name(raw)
 
     @staticmethod
     def _is_v5_model(model: str) -> bool:
         """判断模型是否属于 NovelAI V5 系列。"""
-        normalized = MODEL_ALIASES.get(str(model or "").strip(), str(model or "").strip())
+        normalized = _normalize_model_name(model)
         return normalized.casefold().startswith("nai-diffusion-5-")
 
     def _supported_reference_modes(self, model: str | None = None) -> list[str]:
@@ -493,7 +588,16 @@ class NAIImageCompanionExtensionAPI:
     # ==== 生图 ====
 
     async def generate_for_companion(
-        self, owner: Any, request: dict[str, Any]
+        self,
+        owner: Any,
+        request: dict[str, Any],
+        *,
+        negative: str | None = None,
+        uc: str | None = None,
+        negative_mode: str | None = None,
+        prompt_format: str | None = None,
+        model_override: str | None = None,
+        preserve_source_style: bool | None = None,
     ) -> dict[str, Any]:
         """按陪伴请求契约生成一张图片并返回文件路径。
 
@@ -501,6 +605,17 @@ class NAIImageCompanionExtensionAPI:
         ``prompt_sections`` 是结构化背景信息（穿搭/场景/记忆/构图等，正负向
         分开），两者会被合并成最终提示词；``workflow_kind`` 用于元数据记录，
         ``size`` / ``ratio`` / ``style`` 按 NAI 参数体系归一化。
+
+        可选单次覆盖参数（支持以关键字参数或 ``request`` 字典字段传入，均仅对
+        本次请求生效，绝不修改全局插件配置）：
+        - ``negative`` / 别名 ``uc``：负向提示词（UC），配合 ``negative_mode``
+          （``"merge"`` / ``"replace"`` / ``"default"``）解析；
+        - ``prompt_format``：单次覆盖提示词格式（``"nai"`` / ``"natural_language"``）；
+        - ``model_override``：单次覆盖生图模型（如 ``"nai-diffusion-5-full"``、
+          ``"nai-diffusion-4-5-full"``），不改动插件配置或画师槽位；
+        - ``preserve_source_style``：仅在显式 ``True`` 时跳过全局画师/风格预设；
+          为 ``False`` 或省略时保留用户配置的 NAI 画风预设（纯 ``edit_preserve``
+          兼容路径除外）。
 
         后端路由由插件全局 ``call_mode`` 决定：``openai`` 时走 OpenAI 兼容
         格式，参考图（可多张，最多 8 张）按插件「参考图使用模式」（vibe /
@@ -510,12 +625,32 @@ class NAIImageCompanionExtensionAPI:
         为重绘/参考强度。
 
         Returns:
-            与 image_companion 同构的 ``{handled, backend, image_path, note, metadata}``。
+            与 image_companion 同构的 ``{handled, backend, image_path, note,
+            actual_model, prompt_format_used, curated_nsfw_warning, metadata}``。
         """
         plugin = self._plugin
         if not bool(getattr(plugin, "enable_companion_link", True)):
             return {"handled": False, "reason": "disabled"}
         req = dict(request) if isinstance(request, dict) else {}
+        # 显式关键字参数优先级高于 request 字典同名字段，且仅作用于本地副本。
+        if negative is not None or uc is not None:
+            if isinstance(negative, str) and negative.strip():
+                req["negative"] = negative
+            elif isinstance(uc, str) and uc.strip():
+                req["negative"] = uc
+            elif isinstance(negative, str):
+                req["negative"] = negative
+            elif isinstance(uc, str):
+                req["negative"] = uc
+            req.pop("uc", None)
+            req.pop("negative_prompt", None)
+        if negative_mode is not None:
+            req["negative_mode"] = negative_mode
+        if prompt_format is not None and str(prompt_format).strip():
+            req["prompt_format"] = str(prompt_format).strip()
+        if preserve_source_style is not None:
+            req["preserve_source_style"] = bool(preserve_source_style)
+
         # prompt_text 是需求正文；prompt_sections 是陪伴插件整理的背景信息
         # （穿搭、场景、视觉记忆、构图要求等，正/负向分开）。
         raw_prompt = _first_text(req.get("prompt_text"), req.get("prompt"))
@@ -553,7 +688,7 @@ class NAIImageCompanionExtensionAPI:
                 is_pure_edit=is_pure_edit,
             )
         )
-        preserve_source_style = self._resolve_preserve_source_style(
+        effective_preserve_style = self._resolve_preserve_source_style(
             req,
             subject_mode=subject_mode,
         )
@@ -566,16 +701,37 @@ class NAIImageCompanionExtensionAPI:
                 f"strength={strength}"
             )
 
-        prompt_format = self._resolve_prompt_format(req)
+        explicit_prompt_format_raw = _first_text(req.get("prompt_format"))
+        resolved_prompt_format = self._resolve_prompt_format(req)
+        skip_global_translate = bool(
+            explicit_prompt_format_raw
+            and resolved_prompt_format == _PROMPT_FORMAT_NAI
+        )
         style = self._coerce_style(req.get("style"))
         explicit_size = _first_text(req.get("size"), req.get("ratio"))
         is_openai_mode = getattr(plugin, "call_mode", "direct") == "openai"
+
+        requested_model = _normalize_model_name(
+            _first_text(
+                model_override,
+                req.get("model_override"),
+                req.get("nai_model_override"),
+                req.get("model"),
+            )
+        )
+        actual_model = self._active_model_name(requested_model)
 
         if is_mask_edit:
             if not is_openai_mode:
                 note = "🚫 局部重绘（mask_edit/infill）仅支持官方协议接口模式，未发起生图。"
                 self._note_generation(
-                    workflow_kind, prompt_format, style, explicit_size or "", "", False, note
+                    workflow_kind,
+                    resolved_prompt_format,
+                    style,
+                    explicit_size or "",
+                    "",
+                    False,
+                    note,
                 )
                 return {
                     "handled": True,
@@ -585,7 +741,14 @@ class NAIImageCompanionExtensionAPI:
                     "reason": "unsupported_mask_edit_mode",
                     "http_status": 400,
                     "retryable": False,
-                    "metadata": {},
+                    "actual_model": actual_model,
+                    "prompt_format_used": resolved_prompt_format,
+                    "curated_nsfw_warning": False,
+                    "metadata": {
+                        "actual_model": actual_model,
+                        "prompt_format_used": resolved_prompt_format,
+                        "curated_nsfw_warning": False,
+                    },
                 }
             if not reference_paths or not self._is_readable_nonempty_file(
                 reference_paths[0]
@@ -595,7 +758,13 @@ class NAIImageCompanionExtensionAPI:
                     "请确认原图路径存在且可读，未发起生图（不会扣费）。"
                 )
                 self._note_generation(
-                    workflow_kind, prompt_format, style, explicit_size or "", "", False, note
+                    workflow_kind,
+                    resolved_prompt_format,
+                    style,
+                    explicit_size or "",
+                    "",
+                    False,
+                    note,
                 )
                 return {
                     "handled": True,
@@ -605,12 +774,25 @@ class NAIImageCompanionExtensionAPI:
                     "reason": "mask_without_source_image",
                     "http_status": 400,
                     "retryable": False,
-                    "metadata": {},
+                    "actual_model": actual_model,
+                    "prompt_format_used": resolved_prompt_format,
+                    "curated_nsfw_warning": False,
+                    "metadata": {
+                        "actual_model": actual_model,
+                        "prompt_format_used": resolved_prompt_format,
+                        "curated_nsfw_warning": False,
+                    },
                 }
             if not mask_path or not Path(mask_path).is_file():
                 note = "🚫 局部重绘（mask_edit/infill）必须同时提供有效的原图与蒙版图，未发起生图。"
                 self._note_generation(
-                    workflow_kind, prompt_format, style, explicit_size or "", "", False, note
+                    workflow_kind,
+                    resolved_prompt_format,
+                    style,
+                    explicit_size or "",
+                    "",
+                    False,
+                    note,
                 )
                 return {
                     "handled": True,
@@ -620,7 +802,14 @@ class NAIImageCompanionExtensionAPI:
                     "reason": "missing_mask_image",
                     "http_status": 400,
                     "retryable": False,
-                    "metadata": {},
+                    "actual_model": actual_model,
+                    "prompt_format_used": resolved_prompt_format,
+                    "curated_nsfw_warning": False,
+                    "metadata": {
+                        "actual_model": actual_model,
+                        "prompt_format_used": resolved_prompt_format,
+                        "curated_nsfw_warning": False,
+                    },
                 }
             mask_ok, mask_detail = await asyncio.to_thread(
                 self._validate_infill_mask_file,
@@ -633,7 +822,13 @@ class NAIImageCompanionExtensionAPI:
                     "未发起生图（不会扣费），请提供包含白色重绘区域的有效蒙版图。"
                 )
                 self._note_generation(
-                    workflow_kind, prompt_format, style, explicit_size or "", "", False, note
+                    workflow_kind,
+                    resolved_prompt_format,
+                    style,
+                    explicit_size or "",
+                    "",
+                    False,
+                    note,
                 )
                 return {
                     "handled": True,
@@ -643,7 +838,14 @@ class NAIImageCompanionExtensionAPI:
                     "reason": "empty_infill_mask",
                     "http_status": 400,
                     "retryable": False,
-                    "metadata": {},
+                    "actual_model": actual_model,
+                    "prompt_format_used": resolved_prompt_format,
+                    "curated_nsfw_warning": False,
+                    "metadata": {
+                        "actual_model": actual_model,
+                        "prompt_format_used": resolved_prompt_format,
+                        "curated_nsfw_warning": False,
+                    },
                 }
 
         if (
@@ -669,15 +871,15 @@ class NAIImageCompanionExtensionAPI:
 
         # 把背景信息与需求合并成最终提示词。nai tag 模式按标签规则归一化；
         # 自然语言模式保留英文句子原样（新版 NAI 已支持英文自然语言直接
-        # 生图）。提交前是否再经 LLM 转译由插件全局 enable_translate 配置
-        # 决定（默认「关闭」即原样提交）。
+        # 生图）。单次请求显式指定 NAI / Danbooru 标签格式时跳过全局 LLM
+        # 转译以忠实保留原始标签；未指定或指定自然语言时仍沿用全局转译配置。
         background, section_negative = self._collect_prompt_sections(
             req.get("prompt_sections")
         )
         prepared_prompt = self._compose_companion_prompt(
             raw_prompt,
             background,
-            prompt_format=prompt_format,
+            prompt_format=resolved_prompt_format,
         )
         if not prepared_prompt:
             return {
@@ -688,10 +890,17 @@ class NAIImageCompanionExtensionAPI:
                 "reason": "empty_prompt",
                 "http_status": 400,
                 "retryable": False,
-                "metadata": {},
+                "actual_model": actual_model,
+                "prompt_format_used": resolved_prompt_format,
+                "curated_nsfw_warning": False,
+                "metadata": {
+                    "actual_model": actual_model,
+                    "prompt_format_used": resolved_prompt_format,
+                    "curated_nsfw_warning": False,
+                },
             }
 
-        negative, effective_negative, effective_negative_mode = (
+        resolved_negative, effective_negative, effective_negative_mode = (
             resolve_companion_negative(
                 req,
                 section_negative=section_negative,
@@ -699,23 +908,32 @@ class NAIImageCompanionExtensionAPI:
             )
         )
 
+        seed_override = self._coerce_seed(req.get("seed"))
+        characters_override = self._coerce_characters(req.get("characters"))
+
+        curated_nsfw_warning = bool(
+            is_curated_model(actual_model)
+            and has_nsfw_explicit_tags(
+                prepared_prompt,
+                *(caption for caption, _, _ in characters_override),
+            )
+        )
+
         # V5 × Vibe 参考模式预检：在调用提示词预处理或上游计费接口前拦截并给出清晰中文指引。
-        requested_model = _first_text(req.get("model"))
         if is_openai_mode and reference_paths and not is_mask_edit:
             effective_ref_mode = (
                 reference_mode_override
                 or str(getattr(plugin, "openai_reference_mode", "vibe") or "vibe")
             ).strip().casefold()
-            effective_model = self._active_model_name(requested_model)
-            if effective_ref_mode == "vibe" and self._is_v5_model(effective_model):
+            if effective_ref_mode == "vibe" and self._is_v5_model(actual_model):
                 note = (
-                    f"🚫 NAI V5 模型（{effective_model}）暂不支持 Vibe 参考模式，"
+                    f"🚫 NAI V5 模型（{actual_model}）暂不支持 Vibe 参考模式，"
                     "未发起生图（不会扣费）。请在 NAI 生图设置中将「参考图使用模式」"
                     "切换为「精准参考（director）」或「img2img」，"
                     "或改用 NAI V4.5 模型。"
                 )
                 self._note_generation(
-                    workflow_kind, prompt_format, style, size, "", False, note
+                    workflow_kind, resolved_prompt_format, style, size, "", False, note
                 )
                 return {
                     "handled": True,
@@ -725,17 +943,31 @@ class NAIImageCompanionExtensionAPI:
                     "reason": "reference_model_unsupported_v5_vibe",
                     "http_status": 400,
                     "retryable": False,
+                    "actual_model": actual_model,
+                    "prompt_format_used": resolved_prompt_format,
+                    "curated_nsfw_warning": curated_nsfw_warning,
                     "metadata": {
-                        "model": effective_model,
+                        "model": actual_model,
+                        "actual_model": actual_model,
+                        "prompt_format_used": resolved_prompt_format,
+                        "curated_nsfw_warning": curated_nsfw_warning,
                         "reference_mode": "vibe",
                         "supported_reference_modes": ["director", "img2img"],
                     },
                 }
 
+        if curated_nsfw_warning:
+            logger.info(
+                f"{_LOG_TAG} 检测到 NSFW/Explicit 标签但当前生效模型为 Curated 变体 "
+                f"({actual_model})，将在结果元数据返回 curated_nsfw_warning=True"
+            )
+
         logger.info(
-            f"{_LOG_TAG} 直连生图({prompt_format}) | kind={workflow_kind} "
-            f"subject={subject_mode or 'default'} preserve_style={preserve_source_style} "
+            f"{_LOG_TAG} 直连生图({resolved_prompt_format}) | kind={workflow_kind} "
+            f"model={actual_model or 'default'} subject={subject_mode or 'default'} "
+            f"preserve_style={effective_preserve_style} "
             f"allow_fallback={allow_fallback_references} neg_mode={effective_negative_mode} "
+            f"curated_nsfw_warning={curated_nsfw_warning} "
             f"style={style} size={size} "
             f"background={len(background)} prompt='{prepared_prompt[:60]}...'"
         )
@@ -746,12 +978,13 @@ class NAIImageCompanionExtensionAPI:
             if req.get("character_source") == "companion"
             else {}
         )
-        if preserve_source_style:
+        if effective_preserve_style:
             # 跳过带作品/角色偏置的全局画风槽位或回退画师串。
             subject_options["custom_artists"] = ""
-
-        seed_override = self._coerce_seed(req.get("seed"))
-        characters_override = self._coerce_characters(req.get("characters"))
+        if skip_global_translate:
+            # 单次请求显式指定 NAI / Danbooru 标签格式时，跳过全局转译，
+            # 忠实保留调用方提供的原始标签，确保 prompt_format_used="nai" 契约一致。
+            subject_options["enable_translate"] = False
 
         try:
             if is_openai_mode:
@@ -771,7 +1004,7 @@ class NAIImageCompanionExtensionAPI:
                     "n": 1,
                     "reference_image_paths": reference_paths or None,
                     "strength": strength,
-                    "negative": negative,
+                    "negative": resolved_negative,
                     "source": "companion",
                     "workflow_kind": workflow_kind,
                 }
@@ -781,6 +1014,17 @@ class NAIImageCompanionExtensionAPI:
                     openai_kwargs["allow_fallback_references"] = False
                 if requested_model:
                     openai_kwargs["model"] = requested_model
+                    # 若插件全局配置了非 karras 调度器（例如 V4.5 默认 native），
+                    # 但本次单次 model_override 切换到 V5，则仅对本次请求使用 karras，
+                    # 避免 V5 协议校验报错，同时绝不修改插件全局配置。
+                    if (
+                        self._is_v5_model(requested_model)
+                        and str(getattr(plugin, "noise_schedule", "") or "")
+                        .strip()
+                        .casefold()
+                        != "karras"
+                    ):
+                        openai_kwargs["noise_schedule"] = "karras"
                 if seed_override is not None:
                     openai_kwargs["seed"] = seed_override
                 if characters_override:
@@ -798,7 +1042,7 @@ class NAIImageCompanionExtensionAPI:
             else:
                 # 传统 GET 模式：文生图（nai.sta1n.cn）
                 direct_kwargs: dict[str, Any] = {
-                    "negative": negative,
+                    "negative": resolved_negative,
                     "source": "companion",
                     "workflow_kind": workflow_kind,
                     **subject_options,
@@ -823,14 +1067,21 @@ class NAIImageCompanionExtensionAPI:
                 "reason": "exception",
                 "http_status": 0,
                 "retryable": False,
-                "metadata": {},
+                "actual_model": actual_model,
+                "prompt_format_used": resolved_prompt_format,
+                "curated_nsfw_warning": curated_nsfw_warning,
+                "metadata": {
+                    "actual_model": actual_model,
+                    "prompt_format_used": resolved_prompt_format,
+                    "curated_nsfw_warning": curated_nsfw_warning,
+                },
             }
 
         if not img_bytes:
             err_reason, http_status, retryable = self._classify_generation_error(reason)
             note = _format_error(err_reason)
             self._note_generation(
-                workflow_kind, prompt_format, style, size, "", False, note
+                workflow_kind, resolved_prompt_format, style, size, "", False, note
             )
             return {
                 "handled": True,
@@ -840,7 +1091,14 @@ class NAIImageCompanionExtensionAPI:
                 "reason": err_reason,
                 "http_status": http_status,
                 "retryable": retryable,
-                "metadata": {},
+                "actual_model": actual_model,
+                "prompt_format_used": resolved_prompt_format,
+                "curated_nsfw_warning": curated_nsfw_warning,
+                "metadata": {
+                    "actual_model": actual_model,
+                    "prompt_format_used": resolved_prompt_format,
+                    "curated_nsfw_warning": curated_nsfw_warning,
+                },
             }
 
         try:
@@ -855,30 +1113,48 @@ class NAIImageCompanionExtensionAPI:
                 "reason": "save_failed",
                 "http_status": 0,
                 "retryable": False,
-                "metadata": {},
+                "actual_model": actual_model,
+                "prompt_format_used": resolved_prompt_format,
+                "curated_nsfw_warning": curated_nsfw_warning,
+                "metadata": {
+                    "actual_model": actual_model,
+                    "prompt_format_used": resolved_prompt_format,
+                    "curated_nsfw_warning": curated_nsfw_warning,
+                },
             }
 
         metadata = self._build_result_metadata(
             workflow_kind=workflow_kind,
             session_key=session_key,
             prompt=prepared_prompt,
-            prompt_format=prompt_format,
+            prompt_format=resolved_prompt_format,
             style=style,
             size=size,
             image_path=str(image_path),
             reference_path=reference_paths[0] if reference_paths else "",
             effective_negative=effective_negative,
             negative_mode=effective_negative_mode,
+            actual_model=actual_model,
+            curated_nsfw_warning=curated_nsfw_warning,
         )
         note = "生成完成"
         self._note_generation(
-            workflow_kind, prompt_format, style, size, str(image_path), True, note
+            workflow_kind,
+            resolved_prompt_format,
+            style,
+            size,
+            str(image_path),
+            True,
+            note,
         )
         return {
             "handled": True,
             "backend": "NAI 生图",
             "image_path": str(image_path),
             "note": note,
+            "actual_model": actual_model,
+            "prompt_format_used": resolved_prompt_format,
+            "curated_nsfw_warning": curated_nsfw_warning,
             "metadata": metadata,
         }
 
@@ -1020,13 +1296,15 @@ class NAIImageCompanionExtensionAPI:
     def _resolve_prompt_format(self, request: dict[str, Any]) -> str:
         """决定本次直连请求的提示词模式。
 
-        请求里的 ``prompt_format`` 优先：含 ``nai`` 视为标签模式，其余非空值
-        （natural_language / traditional 等）视为自然语言模式；未传时使用插件
-        配置的 ``companion_prompt_format``。
+        请求里的 ``prompt_format`` 优先：含 ``nai`` 或 ``danbooru`` 视为标签模式，
+        其余非空值（natural_language / traditional 等）视为自然语言模式；未传时
+        使用插件配置的 ``companion_prompt_format``。
         """
         raw = _first_text(request.get("prompt_format")).casefold()
         if raw:
-            return _PROMPT_FORMAT_NAI if "nai" in raw else _PROMPT_FORMAT_NATURAL
+            if "nai" in raw or "danbooru" in raw:
+                return _PROMPT_FORMAT_NAI
+            return _PROMPT_FORMAT_NATURAL
         configured = str(
             getattr(self._plugin, "companion_prompt_format", "") or ""
         ).casefold()
@@ -1091,12 +1369,21 @@ class NAIImageCompanionExtensionAPI:
     def _resolve_preserve_source_style(
         request: dict[str, Any], *, subject_mode: str
     ) -> bool:
-        """决定是否跳过带作品/角色偏置的画风槽位与回退画师串。"""
+        """决定是否跳过带作品/角色偏置的画风槽位与回退画师串。
+
+        显式 ``preserve_source_style`` 优先级最高：仅当显式为 ``True`` 时跳过
+        用户配置的 NAI 画风/画师预设；显式为 ``False`` 时保留用户预设（即使处于
+        ``edit_preserve`` 或请求含 ``apply_style_prefix=False``）。
+        """
         raw_preserve = request.get("preserve_source_style")
-        raw_apply_prefix = request.get("apply_style_prefix")
-        if raw_preserve is True or raw_apply_prefix is False:
+        if raw_preserve is True:
             return True
-        if raw_preserve is False or raw_apply_prefix is True:
+        if raw_preserve is False:
+            return False
+        raw_apply_prefix = request.get("apply_style_prefix")
+        if raw_apply_prefix is False:
+            return True
+        if raw_apply_prefix is True:
             return False
         return subject_mode == "edit_preserve"
 
@@ -1402,6 +1689,8 @@ class NAIImageCompanionExtensionAPI:
         reference_path: str = "",
         effective_negative: str = "",
         negative_mode: str = "replace",
+        actual_model: str = "",
+        curated_nsfw_warning: bool = False,
     ) -> dict[str, Any]:
         """构造陪伴侧可读的结果元数据（与 image_companion 常用字段对齐）。"""
         return {
@@ -1413,6 +1702,10 @@ class NAIImageCompanionExtensionAPI:
             "effective_negative": str(effective_negative or "")[:2000],
             "negative_mode": negative_mode,
             "prompt_format": prompt_format,
+            "prompt_format_used": prompt_format,
+            "model": actual_model,
+            "actual_model": actual_model,
+            "curated_nsfw_warning": bool(curated_nsfw_warning),
             "style": style,
             "size": size,
             "path": image_path,
