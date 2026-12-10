@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import html
+import inspect
 import json
 import math
 import mimetypes
@@ -151,6 +152,57 @@ else:
     )
 
 LOG_TAG = "[NAI-Image]"
+
+# 内部辅助 LLM 调用（图片反推、提示词转译）统一优先使用低推理档位，
+# 避免继承主模型高推理/深度思考设置导致冗余输出消耗与高延迟。
+_INTERNAL_REASONING_EFFORT = "low"
+
+
+def _callable_accepts_kwarg(func: Any, kwarg_name: str) -> bool:
+    """Return True when ``func`` accepts ``kwarg_name`` explicitly or via ``**kwargs``."""
+    try:
+        sig = inspect.signature(func)
+    except (TypeError, ValueError):
+        return True
+    for param in sig.parameters.values():
+        if param.kind == inspect.Parameter.VAR_KEYWORD:
+            return True
+        if param.name == kwarg_name and param.kind in (
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.KEYWORD_ONLY,
+        ):
+            return True
+    return False
+
+
+def _is_unexpected_kwarg_type_error(exc: TypeError, kwarg_name: str) -> bool:
+    msg = str(exc)
+    return kwarg_name in msg and (
+        "unexpected keyword argument" in msg
+        or "got an unexpected keyword" in msg
+        or "unknown keyword" in msg
+    )
+
+
+async def _call_with_low_reasoning_effort(func: Any, /, **kwargs: Any) -> Any:
+    """Call an AstrBot LLM provider/helper with ``reasoning_effort='low'`` when supported.
+
+    Backward-compatible with AstrBot versions and custom providers whose
+    ``llm_generate`` or ``text_chat`` does not accept ``reasoning_effort``:
+    checks ``inspect.signature`` up front and retries once without
+    ``reasoning_effort`` if a ``**kwargs`` wrapper raises an unexpected-kwarg
+    ``TypeError`` for ``reasoning_effort``.
+    """
+    if "reasoning_effort" in kwargs or not _callable_accepts_kwarg(
+        func, "reasoning_effort"
+    ):
+        return await func(**kwargs)
+    try:
+        return await func(**kwargs, reasoning_effort=_INTERNAL_REASONING_EFFORT)
+    except TypeError as exc:
+        if not _is_unexpected_kwarg_type_error(exc, "reasoning_effort"):
+            raise
+        return await func(**kwargs)
 
 # 画风槽位表结构版本。v2 起改为「内置画风预设」形式，旧默认会被自动升级。
 _SLOTS_VERSION = 2
@@ -5470,7 +5522,8 @@ class NAIGenerateImagePlugin(Star):
         try:
             llm_generate = getattr(self.context, "llm_generate", None)
             if llm_generate is not None:
-                response = await llm_generate(
+                response = await _call_with_low_reasoning_effort(
+                    llm_generate,
                     chat_provider_id=provider_id,
                     prompt=llm_input_prompt,
                     # TRANSLATE_SYSTEM_PROMPT 已内含可选的共享规范文本；
@@ -5495,14 +5548,18 @@ class NAIGenerateImagePlugin(Star):
                     )
                     return prompt
                 try:
-                    response = await prov.text_chat(
+                    response = await _call_with_low_reasoning_effort(
+                        prov.text_chat,
                         prompt=llm_input_prompt,
                         system_prompt=TRANSLATE_SYSTEM_PROMPT,
                         temperature=0.4,
                     )
                 except TypeError:
                     # 极老 provider 不接受 system_prompt
-                    response = await prov.text_chat(prompt=llm_input_prompt)
+                    response = await _call_with_low_reasoning_effort(
+                        prov.text_chat,
+                        prompt=llm_input_prompt,
+                    )
             except Exception as e:
                 logger.warning(
                     f"{LOG_TAG} [translate] 调用 provider 异常: {e!r}，原样透传"
@@ -7350,7 +7407,8 @@ class NAIGenerateImagePlugin(Star):
         )
         try:
             response = await asyncio.wait_for(
-                provider.text_chat(
+                _call_with_low_reasoning_effort(
+                    provider.text_chat,
                     prompt=prompt,
                     system_prompt=IMAGE_PROMPT_SPEC or TRANSLATE_SYSTEM_PROMPT,
                     image_urls=[image_url],
