@@ -12,6 +12,17 @@ async def collect_results(generator):
     return [result async for result in generator]
 
 
+def _png_bytes(color: str) -> bytes:
+    """最小合法 PNG：归档入口只接受真图片，历史记录测试不能再传伪字节。"""
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (4, 4), color).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
 class FakeCommandEvent:
     def __init__(self, message_str: str):
         self.message_str = message_str
@@ -187,7 +198,7 @@ def test_generate_one_uses_overrides_in_request_and_history():
         status = 200
 
         async def read(self):
-            return b"generated-image"
+            return b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0d\x49\x44\x41\x54\x78\xda\x63\xfc\xcf\xc0\x50\x0f\x00\x04\x85\x01\x80\x84\xa9\x8c\x21\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82"  # 真实 1×1 PNG：生图结果现在要过图片校验
 
     class FakeRequestContext:
         async def __aenter__(self):
@@ -247,7 +258,7 @@ def test_generate_one_uses_overrides_in_request_and_history():
         )
     )
 
-    assert result == (b"generated-image", "ok")
+    assert result == (b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0d\x49\x44\x41\x54\x78\xda\x63\xfc\xcf\xc0\x50\x0f\x00\x04\x85\x01\x80\x84\xa9\x8c\x21\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82", "ok")
     query = parse_qs(urlparse(plugin._session.url).query, keep_blank_values=True)
     assert query == {
         "tag": ["1girl, solo"],
@@ -292,7 +303,7 @@ def test_generate_one_allows_empty_custom_artist_without_fallback():
         status = 200
 
         async def read(self):
-            return b"generated-image"
+            return b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0d\x49\x44\x41\x54\x78\xda\x63\xfc\xcf\xc0\x50\x0f\x00\x04\x85\x01\x80\x84\xa9\x8c\x21\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82"  # 真实 1×1 PNG：生图结果现在要过图片校验
 
     class FakeRequestContext:
         async def __aenter__(self):
@@ -342,7 +353,7 @@ def test_generate_one_allows_empty_custom_artist_without_fallback():
         )
     )
 
-    assert result == (b"generated-image", "ok")
+    assert result == (b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0d\x49\x44\x41\x54\x78\xda\x63\xfc\xcf\xc0\x50\x0f\x00\x04\x85\x01\x80\x84\xa9\x8c\x21\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82", "ok")
     query = parse_qs(urlparse(plugin._session.url).query, keep_blank_values=True)
     assert query["artist"] == [""]
 
@@ -360,24 +371,31 @@ def test_image_history_keeps_newest_managed_files(tmp_path):
 
     async def save_images():
         await plugin._archive_generated_image(
-            b"first",
+            _png_bytes("red"),
             {"tag": "first prompt line 1\nfirst prompt line 2"},
         )
-        first_image = next(plugin._image_history_dir.glob("nai_*.img"))
+        first_image = next(plugin._image_history_dir.glob("nai_*.png"))
         first_image.with_suffix(".json").write_text(
             '{"tag": "legacy parameters"}',
             encoding="utf-8",
         )
-        await plugin._archive_generated_image(b"second", {"tag": "second prompt"})
-        await plugin._archive_generated_image(b"third", {"tag": "third prompt"})
+        await plugin._archive_generated_image(
+            _png_bytes("green"), {"tag": "second prompt"}
+        )
+        await plugin._archive_generated_image(
+            _png_bytes("blue"), {"tag": "third prompt"}
+        )
 
     asyncio.run(save_images())
 
-    saved_files = sorted(plugin._image_history_dir.glob("nai_*.img"))
+    saved_files = sorted(plugin._image_history_dir.glob("nai_*.png"))
     parameter_files = sorted(plugin._image_history_dir.glob("nai_*.yaml"))
     assert len(saved_files) == 2
     assert len(parameter_files) == 2
-    assert {path.read_bytes() for path in saved_files} == {b"second", b"third"}
+    assert {path.read_bytes() for path in saved_files} == {
+        _png_bytes("green"),
+        _png_bytes("blue"),
+    }
     saved_prompts = {
         yaml.safe_load(path.read_text(encoding="utf-8"))["tag"]
         for path in parameter_files
@@ -406,13 +424,19 @@ def test_zero_history_limit_disables_cleanup(tmp_path):
     plugin._image_history_lock = asyncio.Lock()
 
     async def save_images():
-        await plugin._archive_generated_image(b"first", {"tag": "first prompt"})
-        await plugin._archive_generated_image(b"second", {"tag": "second prompt"})
-        await plugin._archive_generated_image(b"third", {"tag": "third prompt"})
+        await plugin._archive_generated_image(
+            _png_bytes("red"), {"tag": "first prompt"}
+        )
+        await plugin._archive_generated_image(
+            _png_bytes("green"), {"tag": "second prompt"}
+        )
+        await plugin._archive_generated_image(
+            _png_bytes("blue"), {"tag": "third prompt"}
+        )
 
     asyncio.run(save_images())
 
-    assert len(list(plugin._image_history_dir.glob("nai_*.img"))) == 3
+    assert len(list(plugin._image_history_dir.glob("nai_*.png"))) == 3
     assert len(list(plugin._image_history_dir.glob("nai_*.yaml"))) == 3
     assert len(list(plugin._image_history_dir.glob("nai_*.prompt.txt"))) == 3
 
@@ -425,9 +449,9 @@ def test_parameter_history_can_be_disabled(tmp_path):
     plugin._image_history_dir = tmp_path / "image_history"
     plugin._image_history_lock = asyncio.Lock()
 
-    asyncio.run(plugin._archive_generated_image(b"image", {"tag": "prompt"}))
+    asyncio.run(plugin._archive_generated_image(_png_bytes("red"), {"tag": "prompt"}))
 
-    assert len(list(plugin._image_history_dir.glob("nai_*.img"))) == 1
+    assert len(list(plugin._image_history_dir.glob("nai_*.png"))) == 1
     assert not list(plugin._image_history_dir.glob("nai_*.yaml"))
     assert next(plugin._image_history_dir.glob("nai_*.prompt.txt")).read_text(
         encoding="utf-8"
@@ -447,7 +471,7 @@ def test_parameter_history_uses_yaml_literal_block_for_multiline_prompt(tmp_path
         "cfg": 0.3,
     }
 
-    asyncio.run(plugin._archive_generated_image(b"image", parameters))
+    asyncio.run(plugin._archive_generated_image(_png_bytes("red"), parameters))
 
     parameters_path = next(plugin._image_history_dir.glob("nai_*.yaml"))
     content = parameters_path.read_text(encoding="utf-8")
