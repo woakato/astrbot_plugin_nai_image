@@ -26,7 +26,7 @@ description: Write, check and repair NovelAI (NAI Diffusion V4.5 / V5) image pro
 | 尺寸 | 竖 `832x1216`；横 `1216x832`；方 `1024x1024` | 第三方 `/ai/` 协议接口直接使用 `宽x高`（64 倍数，如 `832x1216` / `1024x1536`）；直连模式使用分档名（`竖图` / `横图` / `方图` / `2K竖图` 等） |
 | 步数 | `28` | 插件支持 `1`~`50` 步；实测 23 和 28 构图几乎一样，结构在前几步已定型，画不对优先改写法而非盲目拉高步数 |
 | 引导 / CFG Rescale | `8` / `0.1` | 同种子对照：5/0 和 8/0.1 差别不大；结构复杂时 `scale=8` 命中率明显高于 `5`。用画师串时按画师串作者给的参数 |
-| 一张图几个人 | 1 | 2 人以上用角色框或插件 `char1_prompt` / `char2_prompt`（见第 3 步） |
+| 一张图几个人 | 1 | 2 人以上用角色框或插件 `characters` 数组参数（见第 3 步） |
 
 再判断这张图属于哪种：单人 / 多人 / 分镜页 / 带文字。分镜和带文字有专门设置（第 4 步）。
 
@@ -98,7 +98,7 @@ description: Write, check and repair NovelAI (NAI Diffusion V4.5 / V5) image pro
 - **调用 `NAI_Generate_Image` 前检查**：
   1. 如果插件启用了 `NAI_Search_Grimoire`（法典词库），可直接检索或使用 `【法典:词条名】`；
   2. 注意 `style` 参数：若工具暴露了槽位名枚举，选对应槽位名或留空复用用户默认槽位，**不要在 `prompt` 开头再贴第二套画师串**；
-  3. 开启了 `char1_prompt` / `char2_prompt` 时分框写入，未开启时写入单 `prompt`；
+  3. 开启了 `characters` 参数时按人数分框写入（每项 `{"prompt": "...", "x": ..., "y": ...}`，x/y 可选，V4/V4.5 最多 6 个、V5 最多 22 个），未开启时写入单 `prompt`；
   4. `size_cn` 在第三方 `/ai/` 协议下传 `"宽x高"`，直连模式传中文分档名（`竖图`/`横图`/`2K竖图` 等）。
 - **跑格式检查脚本**：若当前环境开启了 Computer Use（可执行 Python/Shell），使用与本 `SKILL.md` 同级的 `scripts/lint_nai.py` 绝对路径检查一遍（不要用相对路径）：
   ```bash

@@ -1223,3 +1223,61 @@ test("sticky action dock clearance prevents overlapping DIRECTIVES_ENCODING and 
     });
   }
 });
+
+test("character rows follow model limit (V4.5=6, V5=22) without losing typed rows on model toggle", async () => {
+  const cachedEight = Array.from({ length: 8 }, (_, idx) => ({
+    prompt: `char ${idx + 1}`,
+    x: 0.5,
+    y: 0.5,
+  }));
+
+  await withPanel({
+    enabled: false,
+    wrapped: true,
+    config: {
+      call_mode: "openai",
+      openai_available: true,
+      openai_api_base_url: "https://api.starbridge.zone",
+      openai_api_model: "nai-diffusion-5-full",
+    },
+    cache: {
+      callFormat: "openai",
+      model: "nai-diffusion-5-full",
+      size: "1024x1024",
+      characters: cachedEight,
+    },
+  }, async (page) => {
+    // V5 restores all 8 cached rows and allows adding more up to 22
+    assert.equal(await page.locator("#model").inputValue(), "nai-diffusion-5-full");
+    assert.equal(await page.locator("#charList .char-row").count(), 8);
+    assert.equal(await page.locator("#charAdd").isDisabled(), false);
+    assert.match(await page.locator("#charLimitHint").textContent(), /22/);
+
+    const v5Body = await generate(page);
+    assert.equal(v5Body.characters.length, 8);
+
+    // Switching to V4.5 disables #charAdd and caps submission to 6 while keeping DOM rows intact
+    await page.locator("#model").selectOption("nai-diffusion-4-5-full");
+    assert.equal(await page.locator("#charList .char-row").count(), 8);
+    assert.equal(await page.locator("#charAdd").isDisabled(), true);
+    assert.match(await page.locator("#charLimitHint").textContent(), /最多 6 个/);
+
+    await page.evaluate(() => { window.__panelTest.calls.length = 0; });
+    const v4Body = await generate(page);
+    assert.equal(v4Body.characters.length, 6);
+
+    // Switching back to V5 re-enables #charAdd and restores sending all 8 rows
+    await page.locator("#model").selectOption("nai-diffusion-5-full");
+    assert.equal(await page.locator("#charAdd").isDisabled(), false);
+    await page.evaluate(() => { window.__panelTest.calls.length = 0; });
+    const v5RestoredBody = await generate(page);
+    assert.equal(v5RestoredBody.characters.length, 8);
+
+    // Adding up to 22 disables #charAdd on V5
+    for (let i = 8; i < 22; i++) {
+      await page.locator("#charAdd").click();
+    }
+    assert.equal(await page.locator("#charList .char-row").count(), 22);
+    assert.equal(await page.locator("#charAdd").isDisabled(), true);
+  });
+});

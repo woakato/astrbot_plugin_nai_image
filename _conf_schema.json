@@ -781,7 +781,7 @@
         "type": "bool",
         "default": false,
         "description": "启用多角色块",
-        "hint": "开启后 LLM 生图工具会多出「角色块1 / 角色块2」两个参数：场景写在 prompt，两个角色各自写自己的标签并分别放到画面左右，避免双人图串色。关闭时工具仍保持原来的单 prompt 参数，行为与升级前完全一致。",
+        "hint": "开启后 LLM 生图工具会多出「characters」多角色数组参数（兼容旧 char1/char2）：场景写在 prompt，每个角色各自写自己的标签（V4/V4.5 最多 6 个、V5 最多 22 个，官方协议模式支持可选 x/y 坐标并默认自动分布），避免多人图串色。关闭时工具仍保持原来的单 prompt 参数，行为与升级前完全一致。",
         "condition": {
             "enable_llm_tool": true
         }

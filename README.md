@@ -34,7 +34,7 @@ AstrBot 的 NovelAI 生图插件。支持 `nai.sta1n.cn` 直连与第三方 Nove
 /image 2girls, school uniform --char="1girl, red dress|0.3|0.5" --char="1boy, blue suit|0.7|0.5"
 ```
 
-`--char` 可重复，坐标 0 到 1，最多 6 个角色，仅官方协议接口模式可用。
+`--char` 可重复，坐标 0 到 1，V4/V4.5 最多 6 个角色，V5 最多 22 个角色，仅官方协议接口模式可用。
 
 ## 两种后端
 
@@ -83,7 +83,7 @@ Vibe 编码独立计费，付费 POST 请求不自动重试，也不跟随重定
 | `enable_artist_slots` | 开 | 画风存成「名称 / 模型 / 画师串」，设置页和面板共用；关闭时回退 `image_style` |
 | `enable_grimoire` | 关 | 内置 19,663 条实测 Tag，提示词里写 `【法典:词条名】` 自动展开 |
 | `enable_nsfw_skill` | 关 | 插件内置 `nai-prompting` 提示词编写 Skill 默认使用全年龄（SFW）版；开启后切换为包含成人向规范与实测配方的 NSFW 版 |
-| `enable_llm_tool` | 关 | 开启后模型可调用 `NAI_Generate_Image`；`enable_character_blocks` 加双人角色块，`enable_tool_style` 控制模型能否指定画风 |
+| `enable_llm_tool` | 关 | 开启后模型可调用 `NAI_Generate_Image`；`enable_character_blocks` 加多角色块参数 `characters`（V4/V4.5 最多 6 个、V5 最多 22 个），`enable_tool_style` 控制模型能否指定画风 |
 | `save_image_history` | 开 | 测试面板与日常生图（`/image`、LLM 工具、陪伴联动、本地代理）默认将图片与提示词存到 `data/plugin_data/astrbot_plugin_nai_image/image_history/`，可在测试面板画廊浏览、搜索、填入参数或删除；`save_generation_parameters` 默认开启并另存同名 `.yaml` 完整参数 |
 
 ## 关于

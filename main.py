@@ -28,6 +28,9 @@ from astrbot.core.agent.tool import ToolSet
 if __package__:
     from .command_args import (
         ImageCommandArgumentError,
+        MAX_CHARACTERS_V4,
+        MAX_CHARACTERS_V5,
+        max_characters_for_model,
         normalize_image_size,
         normalize_image_style,
         parse_image_command,
@@ -90,6 +93,9 @@ if __package__:
 else:
     from command_args import (
         ImageCommandArgumentError,
+        MAX_CHARACTERS_V4,
+        MAX_CHARACTERS_V5,
+        max_characters_for_model,
         normalize_image_size,
         normalize_image_style,
         parse_image_command,
@@ -1311,7 +1317,7 @@ class NAIGenerateImagePlugin(Star):
         # 关闭时工具自动使用「默认风格」设置里选好的画风。
         self.enable_tool_style: bool = bool(config.get("enable_tool_style", True))
         # ==== 增强功能开关（一律默认关闭，不改变升级前的任何行为）====
-        # 多角色块：开启后工具才向模型暴露 char1_prompt / char2_prompt。
+        # 多角色块：开启后工具才向模型暴露 characters 多角色参数。
         self.enable_character_blocks: bool = bool(
             config.get("enable_character_blocks", False)
         )
@@ -3560,6 +3566,8 @@ class NAIGenerateImagePlugin(Star):
             parameters["negative_prompt"] = str(_negative).strip()
 
         # ==== 多角色坐标控制（§7）：仅对 generations 类请求生效 ====
+        # NovelAI 官方上限：V4 / V4.5 最多 6 个角色，V5 最多 22 个角色。
+        max_chars = max_characters_for_model(model)
         char_entries: list[tuple[str, float, float]] = []
         if characters:
             for entry in characters:
@@ -3568,16 +3576,27 @@ class NAIGenerateImagePlugin(Star):
                     c_prompt = str(c_prompt or "").strip()
                     if not c_prompt:
                         continue
+                    if isinstance(c_x, bool) or isinstance(c_y, bool):
+                        continue
+                    fx = float(c_x)
+                    fy = float(c_y)
+                    if not (math.isfinite(fx) and math.isfinite(fy)):
+                        continue
                     char_entries.append(
                         (
                             c_prompt,
-                            max(0.0, min(1.0, float(c_x))),
-                            max(0.0, min(1.0, float(c_y))),
+                            max(0.0, min(1.0, fx)),
+                            max(0.0, min(1.0, fy)),
                         )
                     )
                 except (TypeError, ValueError):
                     continue
-            char_entries = char_entries[:6]
+            if len(char_entries) > max_chars:
+                logger.info(
+                    f"{LOG_TAG} [openai_generate] 模型 {model or 'unknown'} 最多支持 "
+                    f"{max_chars} 个角色块，已截断多余 {len(char_entries) - max_chars} 个"
+                )
+                char_entries = char_entries[:max_chars]
         if char_entries and (is_edit or is_director):
             logger.info(
                 f"{LOG_TAG} [openai_generate] img2img/director-tools 不支持多角色坐标，"
@@ -5182,25 +5201,41 @@ class NAIGenerateImagePlugin(Star):
                 str(item or "").strip() for item in raw_captions
             ] or None
 
-        # 多角色坐标（§7）：面板传 [{prompt, x, y}, ...]，坐标 0-1，最多 6 个
+        # 多角色坐标（§7）：面板传 [{prompt, x, y}, ...]，坐标 0-1，
+        # 按模型上限放行（V4/V4.5 最多 6 个，V5 最多 22 个）。
+        effective_char_model = (
+            model or self._slot_model() or getattr(self, "openai_api_model", "")
+        )
+        max_panel_chars = max_characters_for_model(effective_char_model)
         characters: list[tuple[str, float, float]] | None = None
         raw_chars = body.get("characters")
         if isinstance(raw_chars, list) and raw_chars:
             characters = []
-            for idx, item in enumerate(raw_chars[:6], start=1):
+            for idx, item in enumerate(raw_chars[:max_panel_chars], start=1):
                 if not isinstance(item, dict):
                     continue
                 c_prompt = normalize_prompt(item.get("prompt"))
                 if not c_prompt:
                     continue
+                raw_x = item.get("x", 0.5)
+                raw_y = item.get("y", 0.5)
+                if isinstance(raw_x, bool) or isinstance(raw_y, bool):
+                    return error_response(
+                        f"第 {idx} 个角色的坐标必须是数字", status_code=400
+                    )
                 try:
-                    c_x = float(item.get("x", 0.5))
-                    c_y = float(item.get("y", 0.5))
+                    c_x = float(raw_x)
+                    c_y = float(raw_y)
                 except (TypeError, ValueError):
                     return error_response(
                         f"第 {idx} 个角色的坐标必须是数字", status_code=400
                     )
-                if not (0 <= c_x <= 1 and 0 <= c_y <= 1):
+                if not (
+                    math.isfinite(c_x)
+                    and math.isfinite(c_y)
+                    and 0 <= c_x <= 1
+                    and 0 <= c_y <= 1
+                ):
                     return error_response(
                         f"第 {idx} 个角色的坐标必须在 0-1 之间", status_code=400
                     )
@@ -5594,13 +5629,8 @@ class NAIGenerateImagePlugin(Star):
             return prompt
         return expand_grimoire_macros(prompt, model_ver=self._active_model_ver())
 
-    def _active_model_ver(self) -> str:
-        """当前生效模型对应的词库版本（``NAI4.5`` / ``NAI5``）。
-
-        两套调用通道用的模型配置不同：传统 GET 用 ``model``，OpenAI 兼容用
-        ``openai_api_model``。词库必须锁定到当前通道真正会用的那个模型，
-        避免 V4.5 检索到 V5 的词条。
-        """
+    def _active_model_name(self) -> str:
+        """当前生效模型名（槽位绑定模型优先，其次当前通道默认模型）。"""
 
         call_mode = str(getattr(self, "call_mode", "direct") or "direct")
         # 槽位绑定的模型优先，其次是各通道自己的模型配置。
@@ -5609,7 +5639,7 @@ class NAIGenerateImagePlugin(Star):
         except Exception:
             slot_model = ""
         if slot_model:
-            return normalize_model_ver(slot_model)
+            return str(slot_model).strip()
         if call_mode == "openai":
             model = str(getattr(self, "openai_api_model", "") or "")
         else:
@@ -5621,7 +5651,17 @@ class NAIGenerateImagePlugin(Star):
                 or getattr(self, "model", "")
                 or ""
             )
-        return normalize_model_ver(model)
+        return model.strip()
+
+    def _active_model_ver(self) -> str:
+        """当前生效模型对应的词库版本（``NAI4.5`` / ``NAI5``）。
+
+        两套调用通道用的模型配置不同：传统 GET 用 ``model``，OpenAI 兼容用
+        ``openai_api_model``。词库必须锁定到当前通道真正会用的那个模型，
+        避免 V4.5 检索到 V5 的词条。
+        """
+
+        return normalize_model_ver(self._active_model_name())
 
     async def _prepare_translated_prompt(
         self,
@@ -6759,7 +6799,8 @@ class NAIGenerateImagePlugin(Star):
                 "--sampler=... --noise=karras|native|exponential|polyexponential\n"
                 "覆盖: --translate=关闭|开启|自动 --template=关闭|开启 "
                 '--model=... --artist="..." --negative="..."\n'
-                '多角色(仅OpenAI兼容): --char="提示词|x|y"（可重复，坐标0-1）\n'
+                '多角色(仅OpenAI兼容): --char="提示词|x|y"（可重复，坐标0-1，'
+                f"V4.5最多{MAX_CHARACTERS_V4}个/V5最多{MAX_CHARACTERS_V5}个）\n"
                 "价格试算: /price [--steps=40 --size=2K竖图 --model=...] "
                 "（不生图，按步数×画质档位试算并实时查余额）\n"
                 "用量统计: /usage [天数|today|all]（按日期统计点数消耗）\n"
@@ -6768,7 +6809,11 @@ class NAIGenerateImagePlugin(Star):
             return
 
         try:
-            args = parse_image_command(text, default_style=self.image_style)
+            args = parse_image_command(
+                text,
+                default_style=self.image_style,
+                default_model=self._active_model_name(),
+            )
         except ImageCommandArgumentError as e:
             logger.info(f"{LOG_TAG} [cmd:image] 参数错误: {e}")
             yield event.plain_result(f"参数错误：{e}")
@@ -6839,7 +6884,15 @@ class NAIGenerateImagePlugin(Star):
             if args.enable_template is not None
             else getattr(self, "enable_template", True)
         )
-        effective_model = args.model or getattr(self, "model", "nai-diffusion-4-5-full")
+        effective_model = (
+            args.model
+            or self._active_model_name()
+            or (
+                "nai-diffusion-5-full"
+                if self.call_mode == "openai"
+                else "nai-diffusion-4-5-full"
+            )
+        )
         # 只传递用户明确指定的字段，避免 None 覆盖插件级默认配置。
         generation_overrides = args.generation_overrides()
 
@@ -7439,10 +7492,67 @@ class NAIGenerateImagePlugin(Star):
                         "留空则使用「正式生图启用槽位」里选中的画风。"
                     )
                     props["style"]["enum"] = slot_names
-            # 「启用多角色块」关闭时隐藏角色块参数，模型看不到就不会去拆角色。
+            # 「启用多角色块」关闭时隐藏角色块参数，模型看不到就不会去拆角色；
+            # 开启时暴露统一的 characters 数组参数（兼容旧 char1/char2 调用），
+            # 按当前模型上限提示可传人数（V4/V4.5 最多 6 个，V5 最多 22 个）。
+            props.pop("char1_prompt", None)
+            props.pop("char2_prompt", None)
             if not self._character_blocks_enabled():
-                props.pop("char1_prompt", None)
-                props.pop("char2_prompt", None)
+                props.pop("characters", None)
+            elif "characters" in props:
+                max_chars = max_characters_for_model(self._active_model_name())
+                if self.call_mode == "openai":
+                    props["characters"] = {
+                        "type": "array",
+                        "description": (
+                            "【多角色块】角色列表，每个元素只写单个角色自身的标签"
+                            "（外貌、表情、穿着与动作），不要写场景或画风；"
+                            f"当前模型最多支持 {max_chars} 个角色"
+                            f"（V4/V4.5 最多 {MAX_CHARACTERS_V4} 个，"
+                            f"V5 最多 {MAX_CHARACTERS_V5} 个）。"
+                            "可选 x/y（0~1）指定画面位置，留空时按人数自动分布；"
+                            "互动写法见 nai-prompting Skill。"
+                        ),
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "prompt": {
+                                    "type": "string",
+                                    "description": "该角色自身的标签（外貌、表情、穿着、动作与互动前缀）",
+                                },
+                                "x": {
+                                    "type": "number",
+                                    "description": "可选，横向坐标 0~1（从左到右），留空时自动分布",
+                                },
+                                "y": {
+                                    "type": "number",
+                                    "description": "可选，纵向坐标 0~1（从上到下），默认 0.5",
+                                },
+                            },
+                            "required": ["prompt"],
+                        },
+                    }
+                else:
+                    props["characters"] = {
+                        "type": "array",
+                        "description": (
+                            "【多角色块】角色列表，每个元素只写单个角色自身的标签"
+                            "（外貌、表情、穿着与动作），不要写场景或画风；"
+                            f"当前模型最多支持 {max_chars} 个角色。"
+                            "直连模式会自动转为上游角色块语法（双人时自动分置画面左右），"
+                            "互动写法见 nai-prompting Skill。"
+                        ),
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "prompt": {
+                                    "type": "string",
+                                    "description": "该角色自身的标签（外貌、表情、穿着与动作）",
+                                },
+                            },
+                            "required": ["prompt"],
+                        },
+                    }
             if self.call_mode == "openai":
                 default_size = self._openai_size(self.image_size)
                 if "size_cn" in props:
@@ -7494,6 +7604,135 @@ class NAIGenerateImagePlugin(Star):
     提供tool让llm可以自主决定生成图片。为了防止暴走，每个消息事件最多请求1张。
     """
 
+    @staticmethod
+    def _default_character_centers(count: int) -> list[tuple[float, float]]:
+        """为未指定坐标的角色生成均匀分布的默认 (x, y) 坐标。
+
+        - 1 人居中 (0.5, 0.5)；
+        - 2 人居中于左右半幅 (0.25, 0.5) / (0.75, 0.5)，与历史双人布局完全一致；
+        - 3~6 人沿水平中线均匀排布；
+        - 7 人及以上（V5 最多 22 人）按每行最多 5 人均匀排布于画布网格内。
+        """
+        if count <= 0:
+            return []
+        if count == 1:
+            return [(0.5, 0.5)]
+        if count <= 6:
+            return [(round((idx + 0.5) / count, 2), 0.5) for idx in range(count)]
+        cols = 5
+        rows = math.ceil(count / cols)
+        centers: list[tuple[float, float]] = []
+        for idx in range(count):
+            row = idx // cols
+            col = idx % cols
+            row_cols = min(cols, count - row * cols)
+            centers.append(
+                (round((col + 0.5) / row_cols, 2), round((row + 0.5) / rows, 2))
+            )
+        return centers
+
+    def _parse_tool_characters(
+        self,
+        characters: Any,
+        char1_prompt: str = "",
+        char2_prompt: str = "",
+        *,
+        max_chars: int = MAX_CHARACTERS_V4,
+    ) -> list[tuple[str, float | None, float | None]]:
+        """解析 LLM 工具传入的多角色参数，并兼容旧版 char1_prompt / char2_prompt。"""
+
+        def _parse_coord(value: Any) -> float | None:
+            if value is None or isinstance(value, bool):
+                return None
+            try:
+                num = float(value)
+            except (TypeError, ValueError):
+                return None
+            if not math.isfinite(num):
+                return None
+            return max(0.0, min(1.0, num))
+
+        raw_items: list[Any] = []
+        if isinstance(characters, str):
+            text = characters.strip()
+            if text:
+                parsed_json: Any = None
+                if text.startswith(("[", "{")):
+                    try:
+                        parsed_json = json.loads(text)
+                    except (ValueError, TypeError):
+                        parsed_json = None
+                if isinstance(parsed_json, list):
+                    raw_items = parsed_json
+                elif isinstance(parsed_json, dict):
+                    raw_items = [parsed_json]
+                else:
+                    raw_items = [text]
+        elif isinstance(characters, dict):
+            raw_items = [characters]
+        elif isinstance(characters, (list, tuple)):
+            raw_items = list(characters)
+
+        entries: list[tuple[str, float | None, float | None]] = []
+        for item in raw_items:
+            raw_prompt = ""
+            x_val: float | None = None
+            y_val: float | None = None
+            if isinstance(item, str):
+                raw_prompt = item
+            elif isinstance(item, dict):
+                prompt_cand = item.get("prompt")
+                if not isinstance(prompt_cand, str) or not prompt_cand.strip():
+                    prompt_cand = item.get("char_caption")
+                if isinstance(prompt_cand, str):
+                    raw_prompt = prompt_cand
+                center_obj = item.get("center")
+                raw_x = (
+                    item.get("x")
+                    if item.get("x") is not None
+                    else item.get("center_x")
+                )
+                raw_y = (
+                    item.get("y")
+                    if item.get("y") is not None
+                    else item.get("center_y")
+                )
+                if raw_x is None and isinstance(center_obj, dict):
+                    raw_x = center_obj.get("x")
+                if raw_y is None and isinstance(center_obj, dict):
+                    raw_y = center_obj.get("y")
+                x_val = _parse_coord(raw_x)
+                y_val = _parse_coord(raw_y)
+            elif isinstance(item, (list, tuple)) and item:
+                if isinstance(item[0], str):
+                    raw_prompt = item[0]
+                if len(item) >= 3:
+                    x_val = _parse_coord(item[1])
+                    y_val = _parse_coord(item[2])
+            if not str(raw_prompt or "").strip():
+                continue
+            normalized = normalize_prompt(self._expand_grimoire(raw_prompt))
+            if not normalized:
+                continue
+            entries.append((normalized, x_val, y_val))
+
+        # 仅在新参数 characters 未提供有效条目时回退兼容旧版 char1_prompt / char2_prompt。
+        if not entries:
+            for legacy in (char1_prompt, char2_prompt):
+                if not str(legacy or "").strip():
+                    continue
+                normalized = normalize_prompt(self._expand_grimoire(legacy))
+                if normalized:
+                    entries.append((normalized, None, None))
+
+        if len(entries) > max_chars:
+            logger.info(
+                f"{LOG_TAG} [tool:NAI_Generate_Image] 角色块超出当前模型上限 {max_chars}，"
+                f"已截断多余 {len(entries) - max_chars} 个"
+            )
+            entries = entries[:max_chars]
+        return entries
+
     @filter.llm_tool()
     async def NAI_Generate_Image(
         self,
@@ -7503,6 +7742,7 @@ class NAIGenerateImagePlugin(Star):
         size_cn: str = "",
         char1_prompt: str = "",
         char2_prompt: str = "",
+        characters: list[Any] | str | None = None,
     ) -> AsyncGenerator[str, None]:
         """用 NovelAI 生成 1 张图片并直接发送给当前用户。
 
@@ -7515,8 +7755,7 @@ class NAIGenerateImagePlugin(Star):
             prompt(string): 英文逗号分隔的 NovelAI V4.5 / V5 提示词，请先阅读 nai-prompting Skill 再填写；启用内置法典词库时可直接使用【法典:词条名】自动展开。
             style(string): 画风。可选：vertical(韩漫小清新风) / comicDoujin(漫画同人风) / r18(2.5D唯美风) / lolita25d(2.5D唯美风（萝）) / anime(本子里番风) / galgame(GalGame风) / custom(自定义)。留空使用插件设置的默认画风。
             size_cn(string): 图片尺寸，留空使用插件设置的默认尺寸。官方协议调用模式下为像素分辨率 "宽x高"（如 832x1216，宽高须为 64 的倍数）；直连模式下为分档名：竖图 / 横图 / 方图 / 2K竖图 / 2K横图 / 2K方图 / 4K竖图 / 4K横图 / 4K方图
-            char1_prompt(string): 【角色块1】只写第一个角色自身的标签（外貌、表情、穿着与动作），不要写场景或画风。留空表示单人或不使用分框。
-            char2_prompt(string): 【角色块2】第二个角色自身的标签，写法同上；填写后与角色1分置画面左右，互动写法见 nai-prompting Skill。
+            characters(array[object]): 【多角色块】角色列表，每项为 {"prompt": "该角色自身标签", "x": 0.25, "y": 0.5}（x/y 可选，范围 0~1，留空时按人数自动分布）；只写角色自身外貌、表情、穿着与动作，不要写场景或画风。V4/V4.5 最多 6 个角色，V5 最多 22 个角色；留空表示单人或不使用分框。
         """
         prompt = normalize_prompt(self._expand_grimoire(prompt))
         if not self.enable_llm_tool:
@@ -7646,35 +7885,46 @@ class NAIGenerateImagePlugin(Star):
         if hasattr(event, "set_extra"):
             event.set_extra("_nai_image_generation_state", "running")
 
-        # 多角色块：把 char1/char2 转成当前通道能表达的形式。
-        # 未开启「启用多角色块」时忽略这两个参数，保持升级前的单 prompt 行为。
-        char_blocks: list[str] = []
+        # 多角色块：把 characters（及兼容的 char1/char2）转成当前通道能表达的形式。
+        # 未开启「启用多角色块」时忽略多角色参数，保持升级前的单 prompt 行为。
+        effective_char_model = slot_model or self._active_model_name()
+        max_tool_chars = max_characters_for_model(effective_char_model)
+        parsed_char_blocks: list[tuple[str, float | None, float | None]] = []
         if self._character_blocks_enabled():
-            char_blocks = [
-                normalize_prompt(self._expand_grimoire(c))
-                for c in (char1_prompt, char2_prompt)
-                if str(c or "").strip()
-            ]
-        elif str(char1_prompt or "").strip() or str(char2_prompt or "").strip():
+            parsed_char_blocks = self._parse_tool_characters(
+                characters,
+                char1_prompt,
+                char2_prompt,
+                max_chars=max_tool_chars,
+            )
+        elif (
+            characters
+            or str(char1_prompt or "").strip()
+            or str(char2_prompt or "").strip()
+        ):
             logger.info(
                 f"{LOG_TAG} [tool:NAI_Generate_Image] 多角色块未启用，已忽略 "
-                f"char1/char2 参数"
+                f"characters / char1 / char2 参数"
             )
-        characters: list[tuple[str, float, float]] | None = None
-        if char_blocks and self.call_mode == "openai":
-            if len(char_blocks) == 1:
-                characters = [(char_blocks[0], 0.5, 0.5)]
-            else:
-                # 双角色分别居中于左右半幅，避免两个角色块互相污染。
-                characters = [
-                    (char_blocks[0], 0.25, 0.5),
-                    (char_blocks[1], 0.75, 0.5),
-                ]
-        elif char_blocks:
+        resolved_characters: list[tuple[str, float, float]] | None = None
+        if parsed_char_blocks and self.call_mode == "openai":
+            defaults = self._default_character_centers(len(parsed_char_blocks))
+            resolved_characters = [
+                (
+                    block_prompt,
+                    default_x if x_val is None else x_val,
+                    default_y if y_val is None else y_val,
+                )
+                for (block_prompt, x_val, y_val), (default_x, default_y) in zip(
+                    parsed_char_blocks, defaults
+                )
+            ]
+        elif parsed_char_blocks:
             # 传统 GET 通道没有坐标数组，改用上游支持的多角色块语法表达。
+            # 双人沿用左右位置标记；单人及 3 人以上逐个包裹角色块交由上游布局。
             wrapped: list[str] = []
-            for idx, block in enumerate(char_blocks[:2]):
-                if len(char_blocks) > 1:
+            for idx, (block, _, _) in enumerate(parsed_char_blocks):
+                if len(parsed_char_blocks) == 2:
                     pos = "{位置左}" if idx == 0 else "{位置右}"
                     wrapped.append("{人物 [" + block + "], " + pos + " 人物}")
                 else:
@@ -7700,7 +7950,7 @@ class NAIGenerateImagePlugin(Star):
                     openai_prompt,
                     size,
                     n=1,
-                    characters=characters,
+                    characters=resolved_characters,
                     model=slot_model or None,
                 )
                 img_bytes = images[0] if images else None
@@ -7796,7 +8046,11 @@ class NAIGenerateImagePlugin(Star):
                 break
 
         try:
-            args = parse_image_command(text, default_style=self.image_style)
+            args = parse_image_command(
+                text,
+                default_style=self.image_style,
+                default_model=self._active_model_name(),
+            )
         except ImageCommandArgumentError as e:
             logger.info(f"{LOG_TAG} [cmd:price] 参数错误: {e}")
             yield event.plain_result(f"参数错误：{e}")
