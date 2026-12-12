@@ -726,12 +726,23 @@
         "hint": "用于 /nai_interrogate（或 /反推）的视觉模型 Provider。留空时使用转译模型或当前默认 Provider；必须支持图片输入。",
         "_special": "select_provider"
     },
+    "thinking_mode": {
+        "type": "string",
+        "default": "inherit",
+        "description": "提示词转译与图片反推思考模式",
+        "hint": "控制提示词转译与图片反推内部辅助调用的思考强度。默认 inherit（沿用你在 AstrBot 模型提供商页面配置的思考开关与档位，不做隐式降级）；仅当需要主动压低延迟与思考开销时，再选择 low（低思考）或 off（关闭思考）。",
+        "options": [
+            "inherit",
+            "low",
+            "off"
+        ]
+    },
     "interrogate_max_tokens": {
         "type": "int",
         "default": 700,
         "description": "图片反推最大输出长度",
-        "min": 128,
-        "max": 4096
+        "hint": "非思考视觉模型默认按 700 限制输出；当命中思考型视觉模型且思考保持开启时，默认会自动忽略较低上限（或遵循你手动调高的上限）以避免思考过程被中途截断导致空结果。",
+        "min": 128
     },
     "bot_reply_mode": {
         "type": "string",
