@@ -1,9 +1,11 @@
 import asyncio
 import base64
+import hashlib
 import html
 import json
 import math
 import mimetypes
+import os
 import re
 import shutil
 import time
@@ -1024,6 +1026,219 @@ def migrate_invalid_call_mode(config: dict) -> str | None:
     return None
 
 
+_OPENAI_DIRECTOR_FALLBACK_FILES_DIR = "files/openai_director_fallback_images"
+_OPENAI_DIRECTOR_FALLBACK_FILES_PREFIX = f"{_OPENAI_DIRECTOR_FALLBACK_FILES_DIR}/"
+_OPENAI_DIRECTOR_FALLBACK_ALLOWED_EXTS = frozenset({"png", "jpg", "jpeg", "webp"})
+_WINDOWS_DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:[\\/]")
+
+
+def _normalize_config_rel_path(path: object) -> str | None:
+    """Normalize a relative config path following AstrBot's ``file`` schema rules."""
+    if not isinstance(path, str):
+        return None
+    rel = path.strip().replace("\\", "/").lstrip("/")
+    if not rel:
+        return None
+    parts = [part for part in rel.split("/") if part]
+    if not parts or any(part in {".", ".."} for part in parts):
+        return None
+    if rel.startswith("../") or "/../" in rel:
+        return None
+    return "/".join(parts)
+
+
+def _sanitize_config_filename(name: str) -> str:
+    """Sanitize a filename to match AstrBot's uploaded config file naming rules."""
+    cleaned = os.path.basename(name).strip()
+    if not cleaned or cleaned in {".", ".."}:
+        return ""
+    for sep in (os.sep, os.altsep, "/", "\\"):
+        if sep:
+            cleaned = cleaned.replace(sep, "_")
+    return cleaned
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        while chunk := fh.read(65536):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def migrate_director_fallback_image_paths(
+    config: dict,
+    data_dir: Path | str | None = None,
+) -> list[str] | None:
+    """Canonicalize ``openai_director_fallback_images`` for AstrBot ``type: "file"``.
+
+    AstrBot's Dashboard validator requires every ``type: "file"`` entry to reside
+    under ``files/<config_key>/``. Legacy paths migrated from v2.11
+    (``files/novelai_director_fallback_images/...``) or custom plugin-data
+    subpaths (e.g. ``director_fallback/...``) otherwise fail validation and
+    block saving any plugin setting in the WebUI.
+
+    Valid image files inside ``data_dir`` are copied non-destructively into
+    ``<data_dir>/files/openai_director_fallback_images/`` with content-hash
+    deduplication. Traversal, outside-root, unsupported-extension, or missing
+    non-canonical entries are dropped so Dashboard config validation succeeds.
+
+    Args:
+        config: Plugin configuration mapping, updated in place when changed.
+        data_dir: Plugin data directory (``data/plugin_data/astrbot_plugin_nai_image``).
+
+    Returns:
+        The normalized list if ``config["openai_director_fallback_images"]`` was
+        updated, or ``None`` when already canonical / unchanged.
+    """
+    if "openai_director_fallback_images" not in config:
+        return None
+    raw_val = config.get("openai_director_fallback_images")
+    if raw_val is None:
+        return None
+
+    changed_shape = not isinstance(raw_val, list)
+    if isinstance(raw_val, str):
+        items: list[Any] = [raw_val]
+    elif isinstance(raw_val, list):
+        items = raw_val
+    else:
+        items = []
+
+    if not items:
+        if changed_shape:
+            config["openai_director_fallback_images"] = []
+            return []
+        return None
+
+    root = Path(data_dir).resolve(strict=False) if data_dir is not None else None
+    target_dir = (
+        (root / _OPENAI_DIRECTOR_FALLBACK_FILES_DIR).resolve(strict=False)
+        if root is not None
+        else None
+    )
+
+    canonical: list[str] = []
+    seen: set[str] = set()
+
+    def _append(path_str: str) -> None:
+        if path_str not in seen:
+            seen.add(path_str)
+            canonical.append(path_str)
+
+    for entry in items:
+        if not isinstance(entry, str):
+            continue
+        text = entry.strip()
+        if not text:
+            continue
+
+        is_abs = Path(text).is_absolute() or bool(_WINDOWS_DRIVE_PREFIX_RE.match(text))
+        norm = None if is_abs else _normalize_config_rel_path(text)
+        if norm and norm.startswith(_OPENAI_DIRECTOR_FALLBACK_FILES_PREFIX):
+            _append(norm)
+            continue
+
+        if root is None or target_dir is None:
+            return None
+
+        if is_abs:
+            candidate = Path(text)
+        else:
+            if norm is None:
+                logger.warning(
+                    f"{LOG_TAG} [init] 移除含非法路径段的兜底参考图路径: {text}"
+                )
+                continue
+            candidate = root / norm
+
+        src_resolved = candidate.resolve(strict=False)
+        if not src_resolved.is_relative_to(root):
+            logger.warning(
+                f"{LOG_TAG} [init] 移除非插件数据目录内的兜底参考图路径（请在插件设置中重新上传）: {text}"
+            )
+            continue
+        if not src_resolved.is_file():
+            logger.warning(
+                f"{LOG_TAG} [init] 移除不存在的旧兜底参考图路径: {text}"
+            )
+            continue
+
+        ext = src_resolved.suffix.lstrip(".").casefold()
+        if ext not in _OPENAI_DIRECTOR_FALLBACK_ALLOWED_EXTS:
+            logger.warning(
+                f"{LOG_TAG} [init] 移除不支持格式的兜底参考图路径: {text}"
+            )
+            continue
+
+        safe_name = _sanitize_config_filename(src_resolved.name)
+        if not safe_name:
+            logger.warning(
+                f"{LOG_TAG} [init] 移除非法文件名的兜底参考图路径: {text}"
+            )
+            continue
+
+        try:
+            if not target_dir.is_relative_to(root):
+                continue
+            target_dir.mkdir(parents=True, exist_ok=True)
+            src_hash = _sha256_file(src_resolved)
+            dest = target_dir / safe_name
+            dest_resolved = dest.resolve(strict=False)
+            if dest.is_symlink() or not dest_resolved.is_relative_to(target_dir):
+                logger.warning(
+                    f"{LOG_TAG} [init] 兜底参考图目标路径不安全，跳过迁移: {text}"
+                )
+                continue
+
+            if dest_resolved == src_resolved:
+                chosen_name = dest.name
+            elif dest.exists():
+                if dest.is_file() and _sha256_file(dest) == src_hash:
+                    chosen_name = dest.name
+                else:
+                    stem = Path(safe_name).stem or "ref"
+                    suffix = Path(safe_name).suffix
+                    chosen_name = f"{stem}_{src_hash[:8]}{suffix}"
+                    dest = target_dir / chosen_name
+                    counter = 2
+                    while dest.exists() or dest.is_symlink():
+                        if (
+                            not dest.is_symlink()
+                            and dest.is_file()
+                            and dest.resolve(strict=False).is_relative_to(target_dir)
+                            and _sha256_file(dest) == src_hash
+                        ):
+                            break
+                        chosen_name = f"{stem}_{src_hash[:8]}_{counter}{suffix}"
+                        dest = target_dir / chosen_name
+                        counter += 1
+                    if not dest.exists():
+                        shutil.copy2(src_resolved, dest)
+            else:
+                shutil.copy2(src_resolved, dest)
+                chosen_name = dest.name
+        except OSError as exc:
+            logger.warning(
+                f"{LOG_TAG} [init] 迁移兜底参考图 {text} 到 "
+                f"{_OPENAI_DIRECTOR_FALLBACK_FILES_DIR} 失败: {exc}"
+            )
+            _append(text)
+            continue
+
+        _append(f"{_OPENAI_DIRECTOR_FALLBACK_FILES_PREFIX}{chosen_name}")
+
+    if not changed_shape and canonical == raw_val:
+        return None
+
+    config["openai_director_fallback_images"] = canonical
+    logger.info(
+        f"{LOG_TAG} [init] 已将精准参考兜底参考图路径归一化至 "
+        f"{_OPENAI_DIRECTOR_FALLBACK_FILES_DIR}/（保留 {len(canonical)} 张）"
+    )
+    return canonical
+
+
 @register(
     "astrbot_plugin_nai_image",
     "缪缪的小水泡",
@@ -1130,6 +1345,17 @@ class NAIGenerateImagePlugin(Star):
         if "image_size" in credential_updates:
             self.image_size = (
                 normalize_image_size(config.get("image_size")) or self.image_size
+            )
+        try:
+            fallback_data_dir: Path | None = self._get_plugin_data_dir()
+        except Exception:
+            fallback_data_dir = None
+        healed_fallback_images = migrate_director_fallback_image_paths(
+            config, fallback_data_dir
+        )
+        if healed_fallback_images is not None:
+            credential_updates["openai_director_fallback_images"] = (
+                healed_fallback_images
             )
         healed_call_mode = migrate_invalid_call_mode(config)
         self.openai_api_profile: str = "starbridge"
