@@ -26,7 +26,7 @@ description: Write, check and repair NovelAI (NAI Diffusion V4.5 / V5) image pro
 | 尺寸 | 竖构图 `832x1216`；横构图 `1216x832`；方图 `1024x1024` | 第三方 `/ai/` 协议接口直接使用 `宽x高`（64 倍数，如 `832x1216` / `1024x1536`）；直连模式使用分档名（`竖图` / `横图` / `方图` / `2K竖图` 等） |
 | 步数 | `24`~`28` | 插件支持 `1`~`50` 步；通常 24~28 步已足够，结构已在前几步定型，调高主要补纹理 |
 | 引导（scale）/ CFG Rescale | `6`~`8` / `0.1`~`1.0` | 同种子对照中结构复杂画面 `scale=8` 命中率高于 `5`；若使用特定画师串则按作者推荐参数 |
-| 人数 | 1 | 2 人以上优先使用角色框或插件 `char1_prompt` / `char2_prompt`（见第 3 步） |
+| 人数 | 1 | 2 人以上优先使用角色框或插件 `characters` 数组参数（见第 3 步） |
 
 再判断这张图属于哪种：单人 / 多人 / 分镜页 / 带文字。分镜和带文字有专门设置（第 4 步）。
 
@@ -95,7 +95,7 @@ description: Write, check and repair NovelAI (NAI Diffusion V4.5 / V5) image pro
 - **调用 `NAI_Generate_Image` 前检查**：
   1. 如果插件启用了 `NAI_Search_Grimoire`（法典词库），在需要特定画风、精致穿搭或复杂构图时，可先检索法典或使用 `【法典:词条名】`；
   2. 注意 `style` 参数：若工具 schema 提供了槽位画风列表，选对应槽位名或留空复用用户默认槽位，**不要同时在 `prompt` 开头再贴一组画师串**；
-  3. 若开启了 `char1_prompt` / `char2_prompt` 参数，按第 3 步将主场景放 `prompt`、单人外貌分别放入 `char1_prompt` / `char2_prompt`；未暴露这两个参数时，合并写入单 `prompt`；
+  3. 若开启了 `characters` 参数，按第 3 步将主场景放 `prompt`、每个角色的外貌/服装/动作分别放入 `characters` 数组项（`{"prompt": "...", "x": 0.25, "y": 0.5}`，x/y 可选，V4/V4.5 最多 6 个、V5 最多 22 个）；未暴露该参数时，合并写入单 `prompt`；
   4. `size_cn` 参数：第三方 `/ai/` 协议接口传 `"宽x高"`（64 倍数），直连模式传中文分档名（`竖图`/`横图`/`方图`/`2K竖图` 等）。
 - **跑格式检查脚本**：如果当前运行环境支持 Python/Shell（已开启 Computer Use），使用与本 `SKILL.md` 同级的 `scripts/lint_nai.py` 绝对路径执行检查（不要使用相对路径，因为工作目录通常是 session workspace）：
   ```bash

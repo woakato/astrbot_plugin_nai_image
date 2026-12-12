@@ -119,6 +119,27 @@ _TEMPLATE_ALIASES = {
 }
 _MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 
+# NovelAI 多角色坐标数量上限：V4 / V4.5 最多 6 个，V5 最多 22 个。
+MAX_CHARACTERS_V4 = 6
+MAX_CHARACTERS_V5 = 22
+_V5_MODEL_PATTERNS = (
+    re.compile(r"diffusion[-_]5(?:$|[-_])"),
+    re.compile(r"(?:^|[-_])nai[-_]?5(?:$|[-_])"),
+)
+
+
+def max_characters_for_model(model: str | None) -> int:
+    """按模型版本返回 NovelAI 原生多角色数量上限（V5 为 22，其余为 6）。"""
+
+    normalized = str(model or "").strip().casefold()
+    if not normalized:
+        return MAX_CHARACTERS_V4
+    if normalized in {"5", "v5", "nai5"}:
+        return MAX_CHARACTERS_V5
+    if any(pattern.search(normalized) for pattern in _V5_MODEL_PATTERNS):
+        return MAX_CHARACTERS_V5
+    return MAX_CHARACTERS_V4
+
 
 def strip_image_command_prefix(text: object) -> str:
     """移除事件文本开头的 ``image`` 指令名，保留后续完整参数文本。
@@ -385,19 +406,32 @@ def parse_image_command(
     text: str,
     *,
     default_style: str,
+    default_model: str | None = None,
 ) -> ImageCommandArguments:
     """解析 `/image` 文本并生成规范化的单次生图参数。
 
     先从任意位置抽取命名参数，再按各字段的类型、取值范围和中英文别名
     做语义校验。``default_style`` 仅用于判断未显式指定风格时，画师串是否
-    允许覆盖自定义风格。
+    允许覆盖自定义风格；``default_model`` 用于在未显式指定 ``--model`` 时
+    决定 ``--char`` 多角色上限（V4/V4.5 为 6，V5 为 22）。
     """
     prompt, values, char_values = _extract_raw_arguments(text)
 
+    model = None
+    if "model" in values:
+        model = values["model"].strip()
+        if not _MODEL_RE.fullmatch(model):
+            raise ImageCommandArgumentError(
+                "参数 --model 无效，仅允许英文字母、数字、点、下划线和连字符。"
+            )
+
     characters = None
     if char_values:
-        if len(char_values) > 6:
-            raise ImageCommandArgumentError("参数 --char 最多指定 6 个角色。")
+        max_chars = max_characters_for_model(model or default_model)
+        if len(char_values) > max_chars:
+            raise ImageCommandArgumentError(
+                f"参数 --char 最多指定 {max_chars} 个角色。"
+            )
         parsed_chars: list[tuple[str, float, float]] = []
         for idx, raw in enumerate(char_values, start=1):
             # 提示词内可能出现 "|"，因此从右侧切出最后两段坐标。
@@ -477,14 +511,6 @@ def parse_image_command(
         if enable_template is None:
             raise ImageCommandArgumentError(
                 "参数 --template 无效，可选: 关闭/off、开启/on。"
-            )
-
-    model = None
-    if "model" in values:
-        model = values["model"].strip()
-        if not _MODEL_RE.fullmatch(model):
-            raise ImageCommandArgumentError(
-                "参数 --model 无效，仅允许英文字母、数字、点、下划线和连字符。"
             )
 
     artist = None

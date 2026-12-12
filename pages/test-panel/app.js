@@ -93,6 +93,7 @@
     charListWrap: $("charListWrap"),
     charList: $("charList"),
     charAdd: $("charAdd"),
+    charLimitHint: $("charLimitHint"),
     usageRangeSwitch: $("usageRangeSwitch"),
     usageRefreshBtn: $("usageRefreshBtn"),
     usageSummary: $("usageSummary"),
@@ -595,9 +596,10 @@
       syncQuickNegativeUI();
       if (Array.isArray(data.characters) && data.characters.length) {
         clearCharRows();
-        data.characters.slice(0, MAX_CHAR_ROWS).forEach((item) => {
+        const cachedMaxChars = maxCharRowsForModel(data.model || els.model?.value);
+        data.characters.slice(0, cachedMaxChars).forEach((item) => {
           if (!item || typeof item.prompt !== "string" || !item.prompt.trim()) return;
-          addCharRow(item.prompt, item.x ?? 0.5, item.y ?? 0.5);
+          addCharRow(item.prompt, item.x ?? 0.5, item.y ?? 0.5, cachedMaxChars);
         });
         restored = true;
       }
@@ -978,6 +980,8 @@
         hide(els.v5CompatNotice);
       }
     }
+
+    updateCharRowsUI();
   }
 
   // 按当前调用格式替换模型下拉项：直连只有 V4.5/V5 完整版，
@@ -1098,8 +1102,8 @@
       if (els.directorAction && els.directorAction.value) {
         body.director_action = els.directorAction.value;
       }
-      // 多角色坐标控制（§7）：收集角色行，空提示词的行跳过
-      const chars = collectCharRows();
+      // 多角色坐标控制（§7）：收集角色行并按当前模型上限截断，空提示词的行跳过
+      const chars = collectCharRows(currentMaxCharRows());
       if (chars.length) {
         body.characters = chars;
       }
@@ -1108,11 +1112,54 @@
     return body;
   }
 
-  // ===== 多角色坐标行管理（§7） =====
-  const MAX_CHAR_ROWS = 6;
+  // ===== 多角色坐标行管理（§7）：V4 / V4.5 最多 6 个，V5 最多 22 个 =====
+  const MAX_CHAR_ROWS_V4 = 6;
+  const MAX_CHAR_ROWS_V5 = 22;
 
-  function addCharRow(prompt = "", x = 0.5, y = 0.5) {
-    if (!els.charList || els.charList.children.length >= MAX_CHAR_ROWS) return;
+  function isV5ModelName(modelName) {
+    const text = String(modelName || "").trim().toLowerCase();
+    if (!text) return false;
+    return (
+      text === "5" ||
+      text === "v5" ||
+      text === "nai5" ||
+      /diffusion[-_]5(?:$|[-_])/.test(text) ||
+      /(?:^|[-_])nai[-_]?5(?:$|[-_])/.test(text)
+    );
+  }
+
+  function maxCharRowsForModel(modelName) {
+    return isV5ModelName(modelName) ? MAX_CHAR_ROWS_V5 : MAX_CHAR_ROWS_V4;
+  }
+
+  function currentMaxCharRows() {
+    return maxCharRowsForModel(els.model?.value);
+  }
+
+  function updateCharRowsUI() {
+    const maxRows = currentMaxCharRows();
+    const rowCount = els.charList ? els.charList.children.length : 0;
+    if (els.charAdd) {
+      els.charAdd.disabled = rowCount >= maxRows;
+    }
+    if (els.charLimitHint) {
+      const isV5 = maxRows === MAX_CHAR_ROWS_V5;
+      const baseHint = isV5
+        ? `为每个角色单独写提示词并指定位置（0-1，当前 V5 模型最多 ${MAX_CHAR_ROWS_V5} 个），留空则不启用坐标控制。`
+        : `为每个角色单独写提示词并指定位置（0-1，当前 V4.5 模型最多 ${MAX_CHAR_ROWS_V4} 个；切换 V5 最多 ${MAX_CHAR_ROWS_V5} 个），留空则不启用坐标控制。`;
+      els.charLimitHint.textContent =
+        rowCount > maxRows
+          ? `${baseHint}（当前已填写 ${rowCount} 行，发送时将按当前模型上限保留前 ${maxRows} 个有效角色。）`
+          : baseHint;
+    }
+  }
+
+  function addCharRow(prompt = "", x = 0.5, y = 0.5, maxRowsOverride = null) {
+    const maxRows =
+      typeof maxRowsOverride === "number" && maxRowsOverride > 0
+        ? maxRowsOverride
+        : currentMaxCharRows();
+    if (!els.charList || els.charList.children.length >= maxRows) return;
 
     const row = document.createElement("div");
     row.className = "char-row";
@@ -1150,6 +1197,7 @@
     removeBtn.innerHTML = '<span class="link-icon">✕</span>';
     removeBtn.addEventListener("click", () => {
       row.remove();
+      updateCharRowsUI();
       saveCache();
     });
 
@@ -1162,16 +1210,21 @@
     promptInput.addEventListener("input", saveCache);
     xInput.addEventListener("change", saveCache);
     yInput.addEventListener("change", saveCache);
+    updateCharRowsUI();
   }
 
   function clearCharRows() {
     if (els.charList) els.charList.innerHTML = "";
+    updateCharRowsUI();
   }
 
-  function collectCharRows() {
+  function collectCharRows(maxRows = MAX_CHAR_ROWS_V5) {
     if (!els.charList) return [];
+    const limit =
+      typeof maxRows === "number" && maxRows > 0 ? maxRows : MAX_CHAR_ROWS_V5;
     const chars = [];
     Array.from(els.charList.children).forEach((row) => {
+      if (chars.length >= limit) return;
       const inputs = row.querySelectorAll("input");
       if (inputs.length < 3) return;
       const prompt = String(inputs[0].value || "").trim();
