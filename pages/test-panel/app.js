@@ -162,7 +162,7 @@
   // 点数用量统计：当前窗口天数与后端快照
   let usageDays = 7;
   let usageData = null;
-  // 本地上传参考图列表（NovelAI 协议）：{ b64, dataUrl, name, strength, caption }
+  // 本地上传参考图列表（NovelAI 协议）：{ b64, dataUrl, name, strengths, caption }
   let referenceImages = [];
   // 精准参考描述默认值（后端配置下发，新参考图卡片初始化用）
   let defaultDirectorCaption = "character&style";
@@ -991,6 +991,9 @@
     }
 
     updateCharRowsUI();
+    if (referenceImages.length && els.refGrid.dataset.max !== String(currentRefStrengthMax())) {
+      renderRefGrid();
+    }
   }
 
   // 按当前调用格式替换模型下拉项：sta1n只有 V4.5/V5 完整版，
@@ -1097,10 +1100,7 @@
           }
         }
       } else if (refs.length) {
-        const maxStrength = currentRefStrengthMax();
-        body.reference_strengths = refs.map((r) =>
-          Math.min(maxStrength, Math.max(0, Number(r.strength) || 0))
-        );
+        body.reference_strengths = refs.map(refStrengthValue);
         if (mode === "director") {
           body.director_captions = refs.map((r) => r.caption);
         }
@@ -1254,7 +1254,6 @@
 
   // ===== 多张参考图管理（NovelAI 协议格式 §5.2，最多 8 张） =====
   const MAX_REF_IMAGES = 8;
-  const REF_CAPTIONS = ["character&style", "character", "style"];
 
   function currentRefMode() {
     return els.refMode ? els.refMode.value : "vibe";
@@ -1265,11 +1264,9 @@
     return currentRefMode() === "director" && modelName.startsWith("nai-diffusion-5-") ? 5 : 1;
   }
 
-  // 新参考图卡片按模式取插件设置的默认权重：精准参考 1.0（§8.5）、
-  // Vibe 参考 0.6，均可在设置中修改
-  function defaultRefStrength() {
-    const raw = currentRefMode() === "director" ? defaultDirectorStrength : defaultVibeStrength;
-    return Math.min(currentRefStrengthMax(), Math.max(0, raw));
+  // 切到 V4.5 时只限制当前显示和发送的值，切回 V5 仍能取回原强度。
+  function refStrengthValue(item) {
+    return Math.min(currentRefStrengthMax(), item.strengths[currentRefMode()]);
   }
 
   function addRefImages(fileList) {
@@ -1286,7 +1283,7 @@
           b64: comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl,
           dataUrl,
           name: file.name || `image_${referenceImages.length + 1}`,
-          strength: defaultRefStrength(),
+          strengths: { vibe: defaultVibeStrength, director: defaultDirectorStrength },
           caption: defaultDirectorCaption,
         });
         renderRefGrid();
@@ -1313,7 +1310,7 @@
       b64: comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl,
       dataUrl,
       name: name || `ref_${referenceImages.length + 1}.png`,
-      strength: defaultRefStrength(),
+      strengths: { vibe: defaultVibeStrength, director: defaultDirectorStrength },
       caption: defaultDirectorCaption,
     });
     renderRefGrid();
@@ -1337,87 +1334,46 @@
     if (!els.refGrid) return;
     const mode = currentRefMode();
     els.refGrid.className = "ref-grid mode-" + mode;
+    const maxStrength = currentRefStrengthMax();
+    els.refGrid.dataset.max = String(maxStrength);
     els.refGrid.innerHTML = "";
 
     referenceImages.forEach((item, idx) => {
-      const row = document.createElement("div");
-      row.className = "ref-item";
-
-      const thumb = document.createElement("img");
-      thumb.className = "ref-thumb";
+      const row = $("refItemTemplate").content.firstElementChild.cloneNode(true);
+      const name = `第 ${idx + 1} 张参考图`;
+      const thumb = row.querySelector(".ref-thumb");
       thumb.src = item.dataUrl;
-      thumb.alt = `参考图 ${idx + 1}`;
+      thumb.alt = name;
       thumb.title = item.name;
       thumb.addEventListener("click", () => openLightbox(item.dataUrl));
-      row.appendChild(thumb);
-
-      const body = document.createElement("div");
-      body.className = "ref-item-body";
-
-      const controls = document.createElement("div");
-      controls.className = "ref-item-controls";
-
-      // 逐图强度：vibe 写入 reference_strength_multiple（0-1），
-      // 精准参考写入 director_reference_strength_values（V4.5 为 0-1，V5 为 0-5）
-      const maxStrength = currentRefStrengthMax();
-      const clampedStrength = Math.min(maxStrength, Math.max(0, Number(item.strength) || 0));
-      item.strength = clampedStrength;
-      const strengthInput = document.createElement("input");
-      strengthInput.type = "number";
-      strengthInput.className =
-        "input acrylic-input ref-strength-input";
-      strengthInput.min = "0";
-      strengthInput.max = String(maxStrength);
-      strengthInput.step = "0.05";
-      strengthInput.value = String(clampedStrength);
-      strengthInput.title = `第 ${idx + 1} 张参考图的强度（0-${maxStrength}）`;
-      strengthInput.addEventListener("change", () => {
-        const value = parseFloat(strengthInput.value);
-        if (!Number.isNaN(value)) {
-          item.strength = Math.min(currentRefStrengthMax(), Math.max(0, value));
-        }
-        strengthInput.value = String(item.strength);
-        saveCache();
-      });
-      controls.appendChild(strengthInput);
-
-      // 逐图精准参考描述（仅 director 模式显示）
-      const captionSelect = document.createElement("select");
-      captionSelect.className = "select acrylic-input ref-caption-select";
-      REF_CAPTIONS.forEach((cap) => {
-        const opt = document.createElement("option");
-        opt.value = cap;
-        opt.textContent = cap;
-        captionSelect.appendChild(opt);
-      });
-      if (REF_CAPTIONS.indexOf(item.caption) < 0) {
-        item.caption = defaultDirectorCaption;
-      }
-      captionSelect.value = item.caption;
-      captionSelect.title = `第 ${idx + 1} 张参考图的 base_caption`;
-      captionSelect.addEventListener("change", () => {
-        item.caption = captionSelect.value;
-        saveCache();
-      });
-      controls.appendChild(captionSelect);
-
-      body.appendChild(controls);
-
-      const meta = document.createElement("div");
-      meta.className = "ref-item-meta";
-      meta.textContent = `REF_${String(idx + 1).padStart(2, "0")} · ${item.name}`;
-      body.appendChild(meta);
-
-      row.appendChild(body);
-
-      const removeBtn = document.createElement("button");
-      removeBtn.type = "button";
-      removeBtn.className = "btn-link ref-item-remove";
-      removeBtn.title = "移除该参考图";
-      removeBtn.innerHTML = '<span class="link-icon">✕</span>';
+      row.querySelector(".ref-item-meta").textContent = `REF_${String(idx + 1).padStart(2, "0")} · ${item.name}`;
+      const removeBtn = row.querySelector(".ref-item-remove");
+      removeBtn.setAttribute("aria-label", `移除${name}`);
       removeBtn.addEventListener("click", () => removeRefImage(idx));
-      row.appendChild(removeBtn);
 
+      if (mode !== "img2img") {
+        const field = row.querySelector(".ref-strength-input");
+        const slider = row.querySelector('input[type="range"]');
+        slider.id = `ref-strength-${idx}`;
+        row.querySelector(".ref-strength label").htmlFor = slider.id;
+        slider.setAttribute("aria-label", `${name}的参考强度`);
+        field.setAttribute("aria-label", `${name}的参考强度数值`);
+        field.max = String(maxStrength);
+        field.value = String(refStrengthValue(item));
+        bindParameterRange(field, slider);
+        field.addEventListener("input", () => {
+          if (field.value !== "") item.strengths[mode] = slider.valueAsNumber;
+        });
+      }
+      if (mode === "director") {
+        const group = row.querySelector(".ref-caption");
+        group.setAttribute("aria-label", `${name}的参考要素`);
+        for (const radio of group.querySelectorAll("input")) {
+          radio.name = `ref-caption-${idx}`;
+          radio.checked = radio.value === item.caption;
+          radio.addEventListener("change", () => { item.caption = radio.value; });
+        }
+      }
       els.refGrid.appendChild(row);
     });
 
@@ -1861,7 +1817,6 @@
     els.scale.value = "6";
     els.cfg.value = String(panelConfig?.cfg ?? 1);
     els.variety.value = "default";
-    syncParameterRanges();
     els.noiseSchedule.value = "karras";
     slotState.appliedId = null;
     els.style.value = slotState.enabled ? "custom" : "vertical";
@@ -1875,6 +1830,7 @@
       (panelConfig && panelConfig.openai_reference_mode) ||
       (defaultFormat === "openai" ? "director" : "vibe");
     els.refNoise.value = "0.7";
+    syncParameterRanges();
     els.openaiSeed.value = "-1";
     els.directorAction.value = "";
     clearCharRows();
@@ -2934,7 +2890,24 @@
     }
   }
 
-  const rangeKeys = ["steps", "scale", "cfg"];
+  const rangeKeys = ["steps", "scale", "cfg", "refStrength", "refNoise"];
+
+  function bindParameterRange(field, slider) {
+    slider.min = field.min;
+    slider.max = field.max;
+    slider.step = field.step || "1";
+    slider.value = field.value;
+    slider.addEventListener("input", () => {
+      field.value = slider.value;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    field.addEventListener("input", () => {
+      if (field.value !== "") slider.value = field.value;
+    });
+    field.addEventListener("change", () => {
+      field.value = slider.value;
+    });
+  }
 
   function syncParameterRanges() {
     for (const key of rangeKeys) $(key + "Range").value = els[key].value;
@@ -2951,24 +2924,7 @@
       loadTokenStatus(true);
       loadUsageStats();
     });
-    for (const key of rangeKeys) {
-      const field = els[key];
-      const slider = $(key + "Range");
-      slider.min = field.min;
-      slider.max = field.max;
-      slider.step = field.step || "1";
-      slider.value = field.value;
-      slider.addEventListener("input", () => {
-        field.value = slider.value;
-        field.dispatchEvent(new Event("input", { bubbles: true }));
-      });
-      field.addEventListener("input", () => {
-        if (field.value !== "") slider.value = field.value;
-      });
-      field.addEventListener("change", () => {
-        field.value = slider.value;
-      });
-    }
+    for (const key of rangeKeys) bindParameterRange(els[key], $(key + "Range"));
     els.galleryBtn.addEventListener("click", () => {
       if (!els.galleryDialog.open) els.galleryDialog.showModal();
       loadGallery();
@@ -3112,9 +3068,6 @@
       updateV5CompatUI();
       updateSizeOptionsUI();
       updateCostBadge();
-      if (referenceImages.length) {
-        renderRefGrid();
-      }
     });
     // 步数 / 画幅 / 张数变化时实时刷新点数预估
     ["steps", "size", "count"].forEach((key) => {

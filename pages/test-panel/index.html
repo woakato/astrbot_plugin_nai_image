@@ -145,13 +145,37 @@
               </div>
               <div id="refGridWrap" class="ref-grid-wrap hidden">
                 <div id="refGrid" class="ref-grid"></div>
+                <template id="refItemTemplate">
+                  <div class="ref-item">
+                    <img class="ref-thumb" alt="" />
+                    <div class="ref-item-meta"></div>
+                    <button type="button" class="btn-link ref-item-remove" title="移除该参考图"><span class="link-icon">✕</span></button>
+                    <div class="ref-item-controls">
+                      <div class="ref-caption" role="radiogroup">
+                        <span class="ref-label">参考要素</span>
+                        <div class="ref-choices">
+                          <label><input type="radio" value="character&amp;style" /><span>角色和画风</span></label>
+                          <label><input type="radio" value="character" /><span>仅角色</span></label>
+                          <label><input type="radio" value="style" /><span>仅画风</span></label>
+                        </div>
+                      </div>
+                      <div class="ref-strength">
+                        <label class="ref-label">参考强度</label>
+                        <div class="parameter-range">
+                          <input type="range" />
+                          <input type="number" class="input acrylic-input ref-strength-input" min="0" step="0.01" inputmode="decimal" />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </template>
                 <button id="refRemove" type="button" class="btn-link">
                   <span class="link-icon">✕</span> 移除全部参考图
                 </button>
               </div>
               <div class="field-hint">
                 <span class="hint-icon">◈</span>
-                <span>最多 8 张。Vibe / 精准参考可逐图设强度，精准参考可逐图设描述；img2img 仅取第一张。</span>
+                <span>最多 8 张。精准参考可逐图选择角色或画风；img2img 仅取第一张。</span>
               </div>
             </div>
 
@@ -195,34 +219,36 @@
               <!-- 重绘强度（仅 NovelAI 协议格式 + img2img 模式显示） -->
               <div id="refStrengthWrap" class="field hidden">
                 <label class="field-label" for="refStrength">重绘强度 // STRENGTH</label>
-                <div class="input-wrap">
+                <div class="parameter-range">
+                  <input id="refStrengthRange" type="range" aria-label="重绘强度" />
                   <input
                     id="refStrength"
                     type="number"
                     class="input acrylic-input"
-                    min="0"
+                    min="0.01"
                     max="1"
-                    step="0.05"
+                    step="0.01"
                     value="0.7"
                   />
                 </div>
                 <div class="field-hint">
                   <span class="hint-icon">◈</span>
-                  <span>img2img 强度（0-1），越小越贴近原图。</span>
+                  <span>img2img 强度（0.01-1），越小越贴近原图。</span>
                 </div>
               </div>
 
               <!-- img2img 附加噪声（仅 NovelAI 协议格式 + img2img 模式显示） -->
               <div id="refNoiseWrap" class="field hidden">
                 <label class="field-label" for="refNoise">附加噪声 // NOISE</label>
-                <div class="input-wrap">
+                <div class="parameter-range">
+                  <input id="refNoiseRange" type="range" aria-label="附加噪声" />
                   <input
                     id="refNoise"
                     type="number"
                     class="input acrylic-input"
                     min="0"
                     max="1"
-                    step="0.05"
+                    step="0.01"
                     value="0.7"
                   />
                 </div>

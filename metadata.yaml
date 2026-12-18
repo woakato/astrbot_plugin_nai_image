@@ -1,6 +1,6 @@
 name: astrbot_plugin_nai_image
 display_name: NAI生图
 desc: 在聊天中让模型调用工具生成 NovelAI 图片，支持 sta1n 协议和 NovelAI 协议的第三方站点。
-version: v3.0.2
+version: v3.1.0
 author: 缪缪的小水泡
 repo: https://github.com/woakato/astrbot_plugin_nai_image

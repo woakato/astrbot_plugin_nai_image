@@ -526,8 +526,9 @@ test("parameter sliders sync with numeric entry and reset", async () => {
         });
       }
       await page.locator("#resetBtn").click();
-      assert.deepEqual(await page.locator(".parameter-range input[type=range]").evaluateAll(
-        inputs => inputs.map(input => input.value)), ["24", "6", "1"]);
+      for (const [key, value] of Object.entries({steps: "24", scale: "6", cfg: "1", refStrength: "0.7", refNoise: "0.7"})) {
+        assert.equal(await page.locator(`#${key}Range`).inputValue(), value);
+      }
     });
   }
 });
@@ -823,6 +824,67 @@ test("usage breakdown names render as plain text", async () => {
   });
 });
 
+test("reference choices and strengths survive mode and model changes per image", async () => {
+  for (const width of [390, 1440]) {
+    await withPanel({ width, configOverrides: {
+      call_mode: "openai", openai_reference_mode: "director", openai_director_caption: "style",
+      openai_director_strength: 0.81, openai_vibe_strength: 0.42,
+    } }, async (page) => {
+      const mode = page.locator("#refMode");
+      const rows = page.locator("#refGrid .ref-item");
+      const sliders = rows.getByRole("slider");
+      const numbers = rows.getByRole("spinbutton");
+      await page.locator("#refFile").setInputFiles(["a.png", "b.png", "c.png"].map(name => ({ name, mimeType: "image/png", buffer: png })));
+      await rows.nth(2).waitFor();
+      assert.equal(await rows.getByRole("radio", { name: "仅画风", checked: true }).count(), 3);
+      await rows.nth(0).getByRole("radio", { name: "角色和画风" }).check();
+      await rows.nth(1).getByRole("radio", { name: "仅角色" }).check();
+      await sliders.first().press("ArrowRight");
+      assert.equal(await numbers.first().inputValue(), "0.82");
+      await numbers.nth(1).fill("0");
+      assert.equal(await sliders.nth(1).inputValue(), "0");
+      await mode.selectOption("vibe");
+      assert.equal(await rows.getByRole("radio").count(), 0);
+      assert.equal(await sliders.first().inputValue(), "0.42");
+      await numbers.first().fill("0.24");
+      await mode.selectOption("img2img");
+      assert.equal(await sliders.count(), 0);
+      await mode.selectOption("vibe");
+      assert.equal(await sliders.first().inputValue(), "0.24");
+      await page.getByRole("button", { name: "全局启用", exact: true }).click();
+      await page.waitForFunction(() => document.querySelector("#model").value === "nai-diffusion-5-full");
+      assert.equal(await mode.inputValue(), "director");
+      assert.equal(await sliders.first().getAttribute("max"), "5");
+      await numbers.nth(2).fill("3.25");
+      await page.locator("#model").selectOption("nai-diffusion-4-5-full");
+      assert.equal(await sliders.nth(2).inputValue(), "1");
+      assert.equal(await sliders.nth(2).getAttribute("max"), "1");
+      await page.locator("#model").selectOption("nai-diffusion-5-full");
+      assert.equal(await numbers.nth(2).inputValue(), "3.25");
+      if (process.env.PANEL_SCREENSHOT_DIR) {
+        await rows.first().screenshot({path: path.join(process.env.PANEL_SCREENSHOT_DIR, `reference-${width}.png`)});
+      }
+      const body = await generate(page);
+      assert.deepEqual(body.director_captions, ["character&style", "character", "style"]);
+      assert.deepEqual(body.reference_strengths, [0.82, 0, 3.25]);
+    });
+  }
+});
+
+test("img2img sends only global strength and noise from sliders", async () => {
+  await withPanel({ cache: { callFormat: "openai", refMode: "img2img", refStrength: "0.57", refNoise: "0.21" } }, async page => {
+    await page.locator("#refFile").setInputFiles({name: "base.png", mimeType: "image/png", buffer: png});
+    await page.locator(".ref-item").waitFor();
+    await page.locator("#refStrengthRange").press("ArrowRight");
+    await page.locator("#refNoiseRange").press("Home");
+    const body = await generate(page);
+    assert.equal(body.strength, 0.58);
+    assert.equal(body.noise, 0);
+    assert.equal(body.reference_strengths, undefined);
+    assert.equal(body.director_captions, undefined);
+  });
+});
+
 test("character and reference controls remain inside a 320px panel", async () => {
   await withPanel({ width: 320 }, async (page) => {
     await page.locator('[data-format="openai"]').click();
@@ -832,10 +894,11 @@ test("character and reference controls remain inside a 320px panel", async () =>
       name: "reference.png", mimeType: "image/png", buffer: png,
     });
     await page.locator("#refGrid .ref-item").waitFor();
-    for (const selector of [".char-prompt", ".char-coord", ".char-remove", ".ref-caption-select", ".ref-item-remove"]) {
+    assert.equal(await page.locator("#refGrid").getByRole("radio").count(), 3);
+    for (const selector of [".char-prompt", ".char-coord", ".char-remove", ".ref-choices span", ".ref-strength input", ".ref-item-remove"]) {
       for (const element of await page.locator(selector).all()) {
         const bounds = await element.boundingBox();
-        const minWidth = selector === ".ref-caption-select" ? 160
+        const minWidth = selector.startsWith(".ref-") && selector !== ".ref-item-remove" ? 44
           : selector === ".char-prompt" ? 120 : 20;
         assert(bounds.width >= minWidth && bounds.x >= 0 && bounds.x + bounds.width <= 320, `${selector}: ${JSON.stringify(bounds)}`);
       }
