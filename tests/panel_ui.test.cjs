@@ -1161,7 +1161,7 @@ test("cross-stack gallery contract activates source filter when backend declares
   });
 });
 
-test("Apple-style cyan palette removes all 7 solid black blocks and restricts yellow to primary CTA", async () => {
+test("panel keeps cyan selection indicators and distinguishes primary from secondary actions", async () => {
   await withPanel({
     width: 1440,
     galleryCount: 2,
@@ -1186,8 +1186,8 @@ test("Apple-style cyan palette removes all 7 solid black blocks and restricts ye
       ],
     },
   }, async (page) => {
-    // Wait for initial 180ms toggle CSS transition to settle
-    await page.waitForTimeout(240);
+    // Read settled colors, not a frame in the middle of a hover or selection transition.
+    await page.addStyleTag({ content: '* { transition: none !important; }' });
     const parseRgba = (cssColor) => {
       const m = String(cssColor || "").match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
       return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])] : [255, 255, 255, 1];
@@ -1218,8 +1218,6 @@ test("Apple-style cyan palette removes all 7 solid black blocks and restricts ye
         channelActive: pick(".channel-toggle-btn.active"),
         generateBtn: pick("#generateBtn"),
         tokenBadge: pick("#tokenBadge"),
-        headerTag: pick(".header-tag"),
-        emptyBadge: pick(".empty-badge"),
         slotSaveBtn: pick("#btnSlotSave"),
         grimSearchBtn: pick("#btnGrimSearch"),
       };
@@ -1235,9 +1233,9 @@ test("Apple-style cyan palette removes all 7 solid black blocks and restricts ye
     assert.equal(mainStyles.channelActive.border, "rgba(11, 110, 117, 0.32)");
     assert(mainStyles.channelActive.shadow.includes("rgb(20, 208, 208)"));
 
-    // Yellow strictly reserved for primary execute CTA
+    // Decorative badges can share the accent; secondary actions must stay distinct.
     assert(isSignalYellow(mainStyles.generateBtn.bg), `Primary CTA should keep signal yellow: ${mainStyles.generateBtn.bg}`);
-    for (const key of ["tokenBadge", "headerTag", "emptyBadge", "slotSaveBtn", "grimSearchBtn"]) {
+    for (const key of ["tokenBadge", "slotSaveBtn", "grimSearchBtn"]) {
       assert(!isSignalYellow(mainStyles[key].bg), `${key} must not use signal yellow: ${mainStyles[key].bg}`);
     }
 
@@ -1246,7 +1244,6 @@ test("Apple-style cyan palette removes all 7 solid black blocks and restricts ye
     await page.waitForFunction(() => document.querySelectorAll(".gallery-item").length === 2);
     await page.locator('#gallerySourceFilter [data-source="companion"]').click();
     await page.waitForFunction(() => document.querySelectorAll(".gallery-item").length === 1);
-    await page.waitForTimeout(200);
     const galleryStyles = await page.evaluate(() => {
       const activeBtn = document.querySelector(".gallery-source-btn.is-active");
       const badge = document.querySelector(".gallery-source-badge");

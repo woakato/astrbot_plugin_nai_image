@@ -11,9 +11,17 @@ from astrbot.core.agent.hooks import BaseAgentRunHooks
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
 from astrbot.core.agent.tool import FunctionTool, ToolSet
-from astrbot.core.astr_agent_tool_exec import FunctionToolExecutor
 from astrbot.core.provider.entities import LLMResponse, ProviderRequest, TokenUsage
 from astrbot.core.provider.provider import Provider
+
+try:
+    from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
+except ModuleNotFoundError as exc:
+    # Older AstrBot versions predate the runtime package. Keep dependency failures visible.
+    if exc.name not in {"astrbot.core.astr_agent_runtime", "astrbot.core.astr_agent_runtime.tool_executor"}:
+        raise
+    from astrbot.core.astr_agent_tool_exec import FunctionToolExecutor
+
 from main import NAIGenerateImagePlugin
 
 
