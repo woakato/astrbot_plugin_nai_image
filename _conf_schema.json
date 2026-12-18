@@ -3,14 +3,14 @@
         "type": "string",
         "default": "direct",
         "description": "生图接入方式",
-        "hint": "聊天指令和陪伴联动使用此方式。「官方协议接口」适用于星桥（Almoon）及已切换为 NovelAI 官方 /ai/ 协议的中转站。",
+        "hint": "LLM 生图工具、聊天指令和陪伴联动共用。两种协议都用于第三方站点：nai.sta1n.cn 选 sta1n 协议，星桥（Almoon）等兼容 /ai/ 的站点选 NovelAI 协议。",
         "options": [
             "direct",
             "openai"
         ],
         "labels": [
-            "nai.sta1n.cn 直连",
-            "第三方接口（NovelAI 官方协议）"
+            "sta1n 协议",
+            "NovelAI 协议"
         ],
         "obvious": true
     },
@@ -35,8 +35,8 @@
     "enable_direct_failover": {
         "type": "bool",
         "default": false,
-        "description": "启用直连多站点故障转移",
-        "hint": "开启后当主直连站无法连接、返回 4xx/5xx 或任务失败退点时，按下方站点列表优先级依次切换直连站；超时与响应解析异常一律不换站，避免重复扣费。",
+        "description": "启用 sta1n 多站点故障转移",
+        "hint": "开启后当主站无法连接、返回 4xx/5xx 或任务失败退点时，按下方站点列表优先级依次切换站点；超时与响应解析异常一律不换站，避免重复扣费。",
         "condition": {
             "call_mode": "direct"
         }
@@ -44,17 +44,17 @@
     "direct_failover_sites": {
         "type": "template_list",
         "default": [],
-        "description": "直连备用站点列表（按优先级）",
+        "description": "sta1n 备用站点列表（按优先级）",
         "hint": "「优先级」数字越小越先用，相同优先级按列表顺序。「Token」留空时沿用上方生图 Token。若当前生图服务地址不在列表中，会默认排在首位先尝试。",
         "templates": {
             "site": {
-                "name": "直连站点",
+                "name": "sta1n 协议站点",
                 "items": {
                     "name": {
                         "type": "string",
                         "default": "",
                         "description": "站点名",
-                        "hint": "显示在日志与 /imgstatus 中，便于区分主力和备用直连站。"
+                        "hint": "显示在日志与 /imgstatus 中，便于区分主力和备用站。"
                     },
                     "base_url": {
                         "type": "string",
@@ -94,7 +94,7 @@
         "type": "int",
         "default": 180,
         "description": "请求超时（秒）",
-        "hint": "两种调用模式共用：官方协议接口为单次请求超时；直连模式为任务接口排队+生成的总等待上限与 GET 兜底的单请求超时。范围 30-600 秒，大尺寸或上游繁忙时可调大。旧配置的 openai_timeout 值会自动迁移。",
+        "hint": "两种调用模式共用：NovelAI 协议接口为单次请求超时；sta1n 协议为任务接口排队+生成的总等待上限与 GET 兜底的单请求超时。范围 30-600 秒，大尺寸或上游繁忙时可调大。旧配置的 openai_timeout 值会自动迁移。",
         "min": 30,
         "max": 600
     },
@@ -117,7 +117,7 @@
         "type": "bool",
         "default": false,
         "description": "同步上游余额扣费",
-        "hint": "定时查询生图密钥的上游余额，把相邻两次查询之间的余额减少量记为「上游实际扣费」，与插件按档位表估算的点数分开统计，便于对账。只读取余额，不消耗点数；需要传统 GET 直连模式、开启「点数用量统计」并配置 image_gen_key。上游未开放逐笔扣费明细，因此这是按余额变化推算的总额，会包含同一密钥在网页或其他客户端的用量；停机期间的变化不计入。",
+        "hint": "定时查询生图密钥的上游余额，把相邻两次查询之间的余额减少量记为「上游实际扣费」，与插件按档位表估算的点数分开统计，便于对账。只读取余额，不消耗点数；需要 sta1n 协议、开启「点数用量统计」并配置 image_gen_key。上游未开放逐笔扣费明细，因此这是按余额变化推算的总额，会包含同一密钥在网页或其他客户端的用量；停机期间的变化不计入。",
         "condition": {
             "call_mode": "direct"
         }
@@ -138,7 +138,7 @@
         "type": "string",
         "default": "primary",
         "description": "当前启用渠道",
-        "hint": "聊天指令、LLM 工具与陪伴联动默认使用的官方协议渠道；测试面板可随时单独切换。",
+        "hint": "LLM 工具、聊天指令与陪伴联动默认使用的 NovelAI 协议渠道；测试面板可随时单独切换。",
         "options": [
             "primary",
             "backup"
@@ -331,7 +331,7 @@
     "openai_api_model": {
         "type": "string",
         "default": "nai-diffusion-5-full",
-        "description": "官方协议生图模型",
+        "description": "NovelAI 协议生图模型",
         "hint": "接口必填字段。支持 V4.5 / V5 的 Full 与 Curated 模型（nai-diffusion-5-full 为推荐通用模型）。V4.5 与 V5 均支持图生图和精准参考；Vibe 参考目前仅限 V4.5。director-tools（图片处理）由面板动作自动选用，无需在此配置。",
         "options": [
             "nai-diffusion-5-full",
@@ -508,7 +508,7 @@
         "type": "int",
         "default": 24,
         "description": "采样步数",
-        "hint": "直连模式经任务接口支持 1-50 步（29 步起按档位加价，46-50 步单价最高）；官方协议接口同样限 1-50，超出自动收敛。",
+        "hint": "sta1n 协议经任务接口支持 1-50 步（29 步起按档位加价，46-50 步单价最高）；NovelAI 协议接口同样限 1-50，超出自动收敛。",
         "min": 1,
         "max": 50
     },
@@ -516,7 +516,7 @@
         "type": "float",
         "default": 6,
         "description": "提示词引导强度（scale）",
-        "hint": "Prompt 引导强度，数值越高越贴合提示词、越高越锐利，一般 5-7 即可。直连模式限 1-20，官方协议接口限 0-10，超出自动收敛。注意别和下面的「CFG Rescale」混淆：那是压暗提亮对比的系数，通常保持默认。",
+        "hint": "Prompt 引导强度，数值越高越贴合提示词、越高越锐利，一般 5-7 即可。sta1n 协议限 1-20，NovelAI 协议接口限 0-10，超出自动收敛。注意别和下面的「CFG Rescale」混淆：那是压暗提亮对比的系数，通常保持默认。",
         "min": 0,
         "max": 20
     },
@@ -527,6 +527,13 @@
         "hint": "CFG 重缩放系数，上游有效范围 0-1（超出会被上游钳制，旧版设置页标注的 0-30 为错误说明）。0 关闭重缩放，1 最强。",
         "min": 0,
         "max": 1
+    },
+    "openai_variety": {
+        "type": "bool",
+        "default": false,
+        "description": "Variety+ 多样性（NovelAI V4.5）",
+        "hint": "开启后使用 skip_cfg_above_sigma=19，减少采样初期的提示词引导。关闭时不发送该参数。",
+        "condition": {"call_mode": "openai"}
     },
     "sampler": {
         "type": "string",
@@ -781,7 +788,7 @@
         "type": "bool",
         "default": false,
         "description": "启用多角色块",
-        "hint": "开启后 LLM 生图工具会多出「characters」多角色数组参数（兼容旧 char1/char2）：场景写在 prompt，每个角色各自写自己的标签（V4/V4.5 最多 6 个、V5 最多 22 个，官方协议模式支持可选 x/y 坐标并默认自动分布），避免多人图串色。关闭时工具仍保持原来的单 prompt 参数，行为与升级前完全一致。",
+        "hint": "开启后 LLM 生图工具会多出「characters」多角色数组参数（兼容旧 char1/char2）：场景写在 prompt，每个角色各自写自己的标签（V4/V4.5 最多 6 个、V5 最多 22 个，NovelAI 协议模式支持可选 x/y 坐标并默认自动分布），避免多人图串色。关闭时工具仍保持原来的单 prompt 参数，行为与升级前完全一致。",
         "condition": {
             "enable_llm_tool": true
         }

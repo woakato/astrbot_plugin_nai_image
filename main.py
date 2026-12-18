@@ -26,6 +26,7 @@ from astrbot.api.web import request as web_request
 from astrbot.core.agent.tool import ToolSet
 
 if __package__:
+    from . import panel_settings
     from .command_args import (
         ImageCommandArgumentError,
         MAX_CHARACTERS_V4,
@@ -91,6 +92,7 @@ if __package__:
         format_usage_report,
     )
 else:
+    import panel_settings
     from command_args import (
         ImageCommandArgumentError,
         MAX_CHARACTERS_V4,
@@ -372,7 +374,7 @@ OPENAI_TOOL_SIZES = (
 # 像素分辨率写法 "1024x1536"（含 ×/* 变体）。
 _PIXEL_SIZE_RE = re.compile(r"^\s*(\d{1,5})\s*[x×*]\s*(\d{1,5})\s*$", re.IGNORECASE)
 
-# 第三方官方协议接口的模型列表。
+# 第三方 NovelAI 协议接口的模型列表。
 OPENAI_COMPATIBLE_MODELS = [
     "nai-diffusion-5-full",
     "nai-diffusion-5-curated",
@@ -528,13 +530,13 @@ def _format_generate_error(reason: str) -> str:
         "no_token": "❌ 插件未配置 image_gen_key，请先在插件管理面板填入 token。",
         "no_session": "❌ 插件 session 未初始化，请重载插件。",
         "openai_not_configured": (
-            "❌ 未配置第三方官方协议接口地址，"
+            "❌ 未配置 NovelAI 协议接口地址，"
             "请在插件设置中填写至少一条渠道的接口地址与 API Key。"
         ),
         "openai_channel_not_configured": (
-            "❌ 所选官方协议渠道尚未配置接口地址，请在插件设置中填写该渠道地址或改用另一条已配置渠道。"
+            "❌ 所选 NovelAI 协议渠道尚未配置接口地址，请在插件设置中填写该渠道地址或改用另一条已配置渠道。"
         ),
-        "openai_channel_not_found": "❌ 指定的官方协议渠道不存在。",
+        "openai_channel_not_found": "❌ 指定的 NovelAI 协议渠道不存在。",
         "web_job_failed": (
             "🚫 上游生成任务失败（失败任务的点数会自动退回），请查看日志或稍后重试。"
         ),
@@ -551,7 +553,7 @@ def _format_generate_error(reason: str) -> str:
     if reason in _map:
         return _map[reason]
     if reason.startswith("starbridge | "):
-        return "🚫 官方协议接口：" + reason.split(" | ", 1)[1]
+        return "🚫 NovelAI 协议接口：" + reason.split(" | ", 1)[1]
     # 第三方接口的具体状态码（形如 "http_400 | invalid image size"）
     _status_match = re.match(r"http_(\d{3})", reason)
     if _status_match:
@@ -574,7 +576,7 @@ def _format_generate_error(reason: str) -> str:
         )
         suffix = f"\n详情: {detail}" if detail else ""
         return f"🚫 上游返回 HTTP {status}：{hint}。{suffix}"
-    # 前缀匹配（传统直连模式 reason，如 "http_4xx (HTTP 400): ..."）
+    # 前缀匹配（传统 sta1n 协议 reason，如 "http_4xx (HTTP 400): ..."）
     if reason.startswith("http_4xx"):
         return (
             "🚫 上游返回 4xx。常见原因：密钥无效、提示词含敏感词、或参数不合法。\n"
@@ -1025,13 +1027,14 @@ def migrate_invalid_call_mode(config: dict) -> str | None:
 @register(
     "astrbot_plugin_nai_image",
     "缪缪的小水泡",
-    "基于 nai.sta1n.cn 的 NovelAI 生图插件",
+    "在聊天中让模型调用工具生成 NovelAI 图片，支持 sta1n 协议和 NovelAI 协议的第三方站点。",
     "3.0.0",
 )
 class NAIGenerateImagePlugin(Star):
     def __init__(self, context: Context, config: dict):
         global _active_plugin
         super().__init__(context, config)
+        self._dashboard_config = config
         logger.info(f"{LOG_TAG} [init] 插件实例化开始")
         logger.debug(f"{LOG_TAG} [init] config keys: {list(config.keys())}")
 
@@ -1108,6 +1111,7 @@ class NAIGenerateImagePlugin(Star):
             self.cfg_value = 1.0
         # ddim 仅适用于 V3 模型，本插件仅支持 V4.5/V5（v2.7.3 起选项里已移除，
         # 旧配置残留的 ddim 归一化回默认采样器）。
+        self.openai_variety = bool(config.get("openai_variety", False))
         _sampler_cfg = (config.get("sampler") or "").strip()
         if _sampler_cfg == "ddim":
             _sampler_cfg = ""
@@ -1149,7 +1153,7 @@ class NAIGenerateImagePlugin(Star):
         self.enable_usage_stats: bool = bool(config.get("enable_usage_stats", True))
         self._usage_stats_lock = asyncio.Lock()
         self._usage_stats: UsageStatsStore | None = None
-        # 上游余额扣费同步：仅传统 GET 直连模式可用，定时查询密钥余额，
+        # 上游余额扣费同步：仅 sta1n 协议可用，定时查询密钥余额，
         # 把两次查询之间的余额减少量记为「上游实际扣费」。
         self.enable_upstream_billing_sync: bool = bool(
             config.get("enable_upstream_billing_sync", False)
@@ -1212,7 +1216,7 @@ class NAIGenerateImagePlugin(Star):
         if self.openai_director_caption not in OPENAI_DIRECTOR_CAPTIONS:
             self.openai_director_caption = "character&style"
 
-        # 参考图默认权重（§5/§8）：聊天指令、LLM 工具与陪伴联动等未显式
+        # 参考图默认权重（§5/§8）：LLM 工具、聊天指令与陪伴联动等未显式
         # 给逐图强度时使用；面板逐图设置优先于这些默认值。
         def _load_ref_strength(
             key: str, default: float, *, max_value: float = 1.0
@@ -1607,10 +1611,12 @@ class NAIGenerateImagePlugin(Star):
     def _write_plugin_config(self, updates: dict[str, Any]) -> None:
         """把若干键写回插件配置；未提供的键保持不变。"""
 
-        cfg = self._read_plugin_config()
-        for key, value in updates.items():
-            cfg[key] = value
-        cfg.save_config()
+        with panel_settings.CONFIG_LOCK:
+            cfg = self._read_plugin_config()
+            cfg.update(updates)
+            cfg.save_config()
+            if hasattr(self, "_dashboard_config"):
+                self._dashboard_config.update(updates)
 
     def _slots_cache_key(self) -> float:
         try:
@@ -1854,7 +1860,7 @@ class NAIGenerateImagePlugin(Star):
         self._sync_slot_labels(slots)
 
     # ------------------------------------------------------------------
-    # 官方协议双渠道管理（主渠道 / 备选渠道切换与安全兜底）
+    # NovelAI 协议双渠道管理（主渠道 / 备选渠道切换与安全兜底）
     # ------------------------------------------------------------------
     @staticmethod
     def _infer_openai_channel_name(
@@ -1973,7 +1979,7 @@ class NAIGenerateImagePlugin(Star):
         self._synced_openai_key = self.openai_api_key
 
     def _has_openai_channel(self) -> bool:
-        """判断当前是否有可用的官方协议渠道（含测试桩直接注入的 URL）。"""
+        """判断当前是否有可用的 NovelAI 协议渠道（含测试桩直接注入的 URL）。"""
 
         candidates, _ = self._resolve_openai_channel_candidates()
         return bool(candidates)
@@ -1981,7 +1987,7 @@ class NAIGenerateImagePlugin(Star):
     def _resolve_openai_channel_candidates(
         self, channel: str | None = None
     ) -> tuple[list[dict[str, Any]], str | None]:
-        """解析本次请求按顺序尝试的官方协议渠道列表及错误原因。"""
+        """解析本次请求按顺序尝试的 NovelAI 协议渠道列表及错误原因。"""
 
         req = str(channel or "").strip()
         req_lower = req.casefold()
@@ -2078,12 +2084,12 @@ class NAIGenerateImagePlugin(Star):
                 encoding="utf-8",
             )
             tmp_path.replace(schema_path)
-            logger.debug(f"{LOG_TAG} 已同步官方协议渠道下拉标签 | {labels}")
+            logger.debug(f"{LOG_TAG} 已同步 NovelAI 协议渠道下拉标签 | {labels}")
         except Exception as exc:
             if not getattr(self, "_channel_label_warned", False):
                 self._channel_label_warned = True
                 logger.warning(
-                    f"{LOG_TAG} 同步官方协议渠道下拉标签失败（插件目录可能只读）: {exc!r}"
+                    f"{LOG_TAG} 同步 NovelAI 协议渠道下拉标签失败（插件目录可能只读）: {exc!r}"
                 )
 
     # ------------------------------------------------------------------
@@ -2666,7 +2672,7 @@ class NAIGenerateImagePlugin(Star):
         except Exception as exc:
             logger.warning(f"{LOG_TAG} [initialize] 画风槽位初始化异常: {exc!r}")
 
-        # 1.55) 同步官方协议渠道名称到设置页的「当前启用渠道」下拉。
+        # 1.55) 同步 NovelAI 协议渠道名称到设置页的「当前启用渠道」下拉。
         try:
             await asyncio.to_thread(self._sync_channel_labels)
         except Exception as exc:
@@ -2749,6 +2755,18 @@ class NAIGenerateImagePlugin(Star):
 
         # 4) 注册测试面板 Web API（路由需带插件名前缀才能被 Bridge SDK 匹配）
         try:
+            self.context.register_web_api(
+                f"{PAGE_API_PREFIX}/settings",
+                self._test_panel_settings,
+                ["GET"],
+                "NAI 面板：读取插件设置",
+            )
+            self.context.register_web_api(
+                f"{PAGE_API_PREFIX}/settings_save",
+                self._test_panel_settings_save,
+                ["POST"],
+                "NAI 面板：保存插件设置",
+            )
             self.context.register_web_api(
                 f"{PAGE_API_PREFIX}/config",
                 self._test_panel_get_config,
@@ -2843,7 +2861,7 @@ class NAIGenerateImagePlugin(Star):
                 f"{PAGE_API_PREFIX}/channel_switch",
                 self._test_panel_switch_channel,
                 ["POST"],
-                "NAI 测试面板：切换全局默认官方协议渠道",
+                "NAI 测试面板：切换全局默认 NovelAI 协议渠道",
             )
             logger.info(
                 f"{LOG_TAG} [initialize] 测试面板 Web API 已注册 | prefix={PAGE_API_PREFIX}"
@@ -2863,28 +2881,9 @@ class NAIGenerateImagePlugin(Star):
         except Exception as e:
             logger.warning(f"{LOG_TAG} [initialize] 载入用量统计失败: {e!r}")
 
-        # 7) 上游余额扣费同步：仅传统 GET 直连模式，且需要 token、session
+        # 7) 上游余额扣费同步：仅 sta1n 协议，且需要 token、session
         #    与用量统计同时可用；任务内部首次查询只建立基线，不计费。
-        if self.enable_upstream_billing_sync:
-            if (
-                self.enable_usage_stats
-                and self.call_mode == "direct"
-                and self.image_gen_key
-                and self._session
-                and not self._session.closed
-            ):
-                if (
-                    self._upstream_billing_task is None
-                    or self._upstream_billing_task.done()
-                ):
-                    self._upstream_billing_task = asyncio.create_task(
-                        self._upstream_billing_loop()
-                    )
-            else:
-                logger.info(
-                    f"{LOG_TAG} [initialize] 上游余额同步未启动："
-                    "需要传统 GET 直连模式、已配置 image_gen_key 且开启用量统计"
-                )
+        self._configure_billing_sync()
 
         # 8) 陪伴直连临时图片定时清理：避免下游未主动调用 maintenance() 时目录无限堆积。
         if self.enable_companion_link and self.companion_image_retention_days > 0:
@@ -2904,6 +2903,15 @@ class NAIGenerateImagePlugin(Star):
             f"trial_key={'OK' if self._trial_key else 'N/A'} "
             f"trial_used={self._trial_usage_count}/{TRIAL_MAX_USES}"
         )
+
+    def _configure_billing_sync(self):
+        if self._upstream_billing_task is not None:
+            self._upstream_billing_task.cancel()
+            self._upstream_billing_task = None
+        if (self.enable_upstream_billing_sync and self.enable_usage_stats
+                and self.call_mode == "direct" and self.image_gen_key
+                and self._session and not self._session.closed):
+            self._upstream_billing_task = asyncio.create_task(self._upstream_billing_loop())
 
     async def terminate(self):
         global _active_plugin
@@ -3129,7 +3137,7 @@ class NAIGenerateImagePlugin(Star):
         return normalized
 
     def _direct_failover_candidates(self) -> list[dict[str, Any]]:
-        """返回直连模式依次尝试的站点序列。
+        """返回 sta1n 协议依次尝试的站点序列。
 
         未开启 ``enable_direct_failover`` 或备用列表为空时，仅返回当前插件配置的
         单站点；开启且有备用站点时，若列表里尚未包含当前 ``self.base_url``，
@@ -3223,9 +3231,9 @@ class NAIGenerateImagePlugin(Star):
         enable_translate: bool | str | None = None,
         apply_outfit: bool = True,
     ) -> tuple[str, str, str]:
-        """按与直连模式一致的流程准备 OpenAI 兼容模式的最终提示词。
+        """按与 sta1n 协议一致的流程准备 OpenAI 兼容模式的最终提示词。
 
-        直连模式在 ``_generate_one`` 内完成了转译、服装缓存、角色模板和
+        sta1n 协议在 ``_generate_one`` 内完成了转译、服装缓存、角色模板和
         画师串合并；OpenAI 兼容模式此前直接使用原始 prompt，导致
         ``--translate`` / ``--template`` / ``--artist`` 与服装缓存失效。
         这里复用同一套处理链，只在最后一步改为把画师串并入 prompt。
@@ -3288,6 +3296,8 @@ class NAIGenerateImagePlugin(Star):
         noise: float | None = None,
         steps: int | None = None,
         scale: float | None = None,
+        cfg: float | None = None,
+        variety: bool | None = None,
         sampler: str | None = None,
         noise_schedule: str | None = None,
         seed: int | None = None,
@@ -3556,6 +3566,15 @@ class NAIGenerateImagePlugin(Star):
             _seed = -1
 
         parameters: dict[str, Any] = {"steps": _steps, "scale": _scale}
+        if model.startswith("nai-diffusion-4-5-"):
+            rescale = _coerce_bounded_float(cfg, min_value=0, max_value=1)
+            parameters["cfg_rescale"] = (
+                getattr(self, "cfg_value", 1.0) if rescale is None else rescale
+            )
+            if not isinstance(variety, bool):
+                variety = getattr(self, "openai_variety", False)
+            if variety:
+                parameters["skip_cfg_above_sigma"] = 19
         if _sampler:
             parameters["sampler"] = _sampler
         if _noise_schedule:
@@ -3692,7 +3711,7 @@ class NAIGenerateImagePlugin(Star):
                 parameters["noise"] = max(0.0, min(1.0, float(noise)))
         elif ref_mode == "director" and ref_uris:
             # 精准参考：五个 director_reference_* 数组严格等长、按下标一一对应；
-            # NAI 4.5 与 NAI 5 均直接走官方协议，不做自动回退路由。
+            # NAI 4.5 与 NAI 5 均直接走 NovelAI 协议，不做自动回退路由。
             # V5 上游契约固定 information_extracted=1、secondary_strength=0。
             secondary_value = 0 if is_v5_director else self.openai_director_secondary_strength
             payload["action"] = "generate"
@@ -4012,7 +4031,7 @@ class NAIGenerateImagePlugin(Star):
                 # 仅作为用量统计的估算值（与直连档位表口径不同，分开记录）。
                 _openai_size = str(payload.get("size") or size or "")
                 _estimated_cost = estimate_openai_cost(_openai_size, model)
-                # 历史归档与直连模式保持一致：所有成功出图的调用点（聊天指令、
+                # 历史归档与 sta1n 协议保持一致：所有成功出图的调用点（聊天指令、
                 # LLM 工具、陪伴直连、测试面板、本地代理）都会走到这里，因此
                 # 只需在 _openai_generate 内统一归档一次。
                 generation_parameters: dict[str, Any] = {
@@ -4032,6 +4051,9 @@ class NAIGenerateImagePlugin(Star):
                     "api_channel_id": cand["id"],
                     "estimated_cost": _estimated_cost,
                 }
+                if "cfg_rescale" in parameters:
+                    generation_parameters["cfg"] = parameters["cfg_rescale"]
+                    generation_parameters["variety"] = "skip_cfg_above_sigma" in parameters
                 if ref_uris:
                     if is_director:
                         reference_mode_label = f"director-tools/{director_action}"
@@ -4764,6 +4786,56 @@ class NAIGenerateImagePlugin(Star):
             }
         )
 
+    def _panel_settings_snapshot(self, body=None):
+        with panel_settings.CONFIG_LOCK:
+            cfg = self._read_plugin_config()
+            revision = str(self._config_path().stat().st_mtime_ns)
+            updates = {}
+            if body is not None:
+                if body.get("revision") != revision:
+                    raise panel_settings.SettingsError("配置已更新，请关闭设置并重新打开")
+                updates = panel_settings.validate_settings(cfg.schema, cfg, body.get("changes"))
+                cfg.update(updates)
+                cfg.save_config()
+                revision = str(self._config_path().stat().st_mtime_ns)
+            return panel_settings.describe_settings(cfg.schema, cfg, revision), updates
+
+    async def _test_panel_settings(self):
+        try:
+            data, _ = await asyncio.to_thread(self._panel_settings_snapshot)
+            return json_response(data, headers={"Cache-Control": "no-store"})
+        except Exception:
+            return error_response("无法读取插件配置", status_code=500)
+
+    async def _test_panel_settings_save(self):
+        try:
+            body = await web_request.json(default={})
+        except Exception:
+            return error_response("请求体解析失败")
+        if not isinstance(body, dict):
+            return error_response("请求体格式错误")
+        try:
+            data, updates = await asyncio.to_thread(self._panel_settings_snapshot, body)
+        except panel_settings.SettingsError as exc:
+            return error_response(str(exc))
+        except Exception:
+            return error_response("插件设置保存失败，请检查配置文件权限", status_code=500)
+
+        self._dashboard_config.update(updates)
+        for key, value in updates.items():
+            if key == "negative" and not value:
+                value = DEFAULT_NEGATIVE
+            setattr(self, panel_settings.RUNTIME_NAMES.get(key, key), value)
+        if "enable_translate" in updates:
+            self.enable_translate = self.translate_mode != TRANSLATE_MODE_OFF
+        if updates.keys() & {"default_outfit", "enable_outfit_cache"}:
+            self.outfit_cache_text = self.outfit_cache_expires_at = None
+        self._refresh_active_openai_attributes()
+        if updates.keys() & {"enable_usage_stats", "enable_upstream_billing_sync",
+                             "upstream_billing_sync_interval", "image_gen_key", "base_url", "call_mode"}:
+            self._configure_billing_sync()
+        return json_response(data, headers={"Cache-Control": "no-store"})
+
     async def _test_panel_get_config(self) -> Any:
         """Web API: 返回当前插件配置（脱敏 token）。"""
         await asyncio.to_thread(self._sync_channel_labels)
@@ -4805,6 +4877,7 @@ class NAIGenerateImagePlugin(Star):
                 "steps": self.steps,
                 "scale": self.scale,
                 "cfg": self.cfg_value,
+                "openai_variety": self.openai_variety,
                 "sampler": self.sampler,
                 "noise_schedule": self.noise_schedule,
                 "negative": self.negative,
@@ -4848,7 +4921,7 @@ class NAIGenerateImagePlugin(Star):
         )
 
     async def _test_panel_switch_channel(self) -> Any:
-        """Web API: 切换全局默认官方协议渠道（写入插件配置）。"""
+        """Web API: 切换全局默认 NovelAI 协议渠道（写入插件配置）。"""
         try:
             body = await web_request.json(default={})
         except Exception:
@@ -5289,6 +5362,8 @@ class NAIGenerateImagePlugin(Star):
                 noise=noise,
                 steps=steps,
                 scale=scale,
+                cfg=body.get("cfg"),
+                variety=body.get("variety"),
                 sampler=sampler,
                 noise_schedule=noise_schedule,
                 seed=seed,
@@ -6005,7 +6080,7 @@ class NAIGenerateImagePlugin(Star):
 
         生图通道固定为任务接口优先（1-50 步，按步数档位计价，失败退点），
         上游无任务接口（404，旧版自建 Nai2API）时自动回退 GET 直链
-        （>28 步按 28 路由，基础档计价）。启用直连故障转移时按站点优先级
+        （>28 步按 28 路由，基础档计价）。启用sta1n 故障转移时按站点优先级
         在未出图且未计费的前提下切换。
         """
         if not self._session:
@@ -6176,7 +6251,7 @@ class NAIGenerateImagePlugin(Star):
         model: str,
         style: str,
     ) -> tuple[bytes | None, str]:
-        """在指定直连站点上完成一次生图（任务接口优先，GET 直链兜底）。"""
+        """在指定 sta1n 协议站点上完成一次生图（任务接口优先，GET 直链兜底）。"""
 
         site_base = str(
             site.get("base_url") or getattr(self, "base_url", "") or ""
@@ -6439,6 +6514,8 @@ class NAIGenerateImagePlugin(Star):
                     n=n,
                     steps=client_overrides["steps"],
                     scale=client_overrides["scale"],
+                    cfg=_params.get("cfg_rescale", body.get("cfg_rescale", client_overrides["cfg"])),
+                    variety=_params.get("variety", body.get("variety")),
                     seed=client_overrides["seed"],
                     sampler=client_overrides["sampler"],
                     noise_schedule=client_overrides["noise_schedule"],
@@ -6799,7 +6876,7 @@ class NAIGenerateImagePlugin(Star):
                 "--sampler=... --noise=karras|native|exponential|polyexponential\n"
                 "覆盖: --translate=关闭|开启|自动 --template=关闭|开启 "
                 '--model=... --artist="..." --negative="..."\n'
-                '多角色(仅OpenAI兼容): --char="提示词|x|y"（可重复，坐标0-1，'
+                '多角色(仅 NovelAI 协议): --char="提示词|x|y"（可重复，坐标0-1，'
                 f"V4.5最多{MAX_CHARACTERS_V4}个/V5最多{MAX_CHARACTERS_V5}个）\n"
                 "价格试算: /price [--steps=40 --size=2K竖图 --model=...] "
                 "（不生图，按步数×画质档位试算并实时查余额）\n"
@@ -6839,7 +6916,7 @@ class NAIGenerateImagePlugin(Star):
             if not self._has_openai_channel():
                 logger.warning(f"{LOG_TAG} [cmd:image] OpenAI 接口未配置")
                 yield event.plain_result(
-                    "未配置官方协议生图渠道地址，请在插件设置中填写渠道 1 或渠道 2 的接口地址。"
+                    "未配置 NovelAI 协议生图渠道地址，请在插件设置中填写渠道 1 或渠道 2 的接口地址。"
                 )
                 return
         else:
@@ -6896,7 +6973,7 @@ class NAIGenerateImagePlugin(Star):
         # 只传递用户明确指定的字段，避免 None 覆盖插件级默认配置。
         generation_overrides = args.generation_overrides()
 
-        # 直连模式按「步数 × 画质」档位预估点数（任务接口计费见 pricing
+        # sta1n 协议按「步数 × 画质」档位预估点数（任务接口计费见 pricing
         # 模块）；步数超过任务接口上限 50 时按 50 计。
         cost_note = ""
         if self.call_mode != "openai" and getattr(self, "show_cost_estimate", True):
@@ -6959,6 +7036,7 @@ class NAIGenerateImagePlugin(Star):
                     n=n,
                     steps=effective_steps,
                     scale=args.scale,
+                    cfg=args.cfg,
                     sampler=args.sampler,
                     noise_schedule=args.noise_schedule,
                     negative=args.negative
@@ -7539,7 +7617,7 @@ class NAIGenerateImagePlugin(Star):
                             "【多角色块】角色列表，每个元素只写单个角色自身的标签"
                             "（外貌、表情、穿着与动作），不要写场景或画风；"
                             f"当前模型最多支持 {max_chars} 个角色。"
-                            "直连模式会自动转为上游角色块语法（双人时自动分置画面左右），"
+                            "sta1n 协议会自动转为上游角色块语法（双人时自动分置画面左右），"
                             "互动写法见 nai-prompting Skill。"
                         ),
                         "items": {
@@ -7754,7 +7832,7 @@ class NAIGenerateImagePlugin(Star):
         Args:
             prompt(string): 英文逗号分隔的 NovelAI V4.5 / V5 提示词，请先阅读 nai-prompting Skill 再填写；启用内置法典词库时可直接使用【法典:词条名】自动展开。
             style(string): 画风。可选：vertical(韩漫小清新风) / comicDoujin(漫画同人风) / r18(2.5D唯美风) / lolita25d(2.5D唯美风（萝）) / anime(本子里番风) / galgame(GalGame风) / custom(自定义)。留空使用插件设置的默认画风。
-            size_cn(string): 图片尺寸，留空使用插件设置的默认尺寸。官方协议调用模式下为像素分辨率 "宽x高"（如 832x1216，宽高须为 64 的倍数）；直连模式下为分档名：竖图 / 横图 / 方图 / 2K竖图 / 2K横图 / 2K方图 / 4K竖图 / 4K横图 / 4K方图
+            size_cn(string): 图片尺寸，留空使用插件设置的默认尺寸。NovelAI 协议调用模式下为像素分辨率 "宽x高"（如 832x1216，宽高须为 64 的倍数）；sta1n 协议下为分档名：竖图 / 横图 / 方图 / 2K竖图 / 2K横图 / 2K方图 / 4K竖图 / 4K横图 / 4K方图
             characters(array[object]): 【多角色块】角色列表，每项为 {"prompt": "该角色自身标签", "x": 0.25, "y": 0.5}（x/y 可选，范围 0~1，留空时按人数自动分布）；只写角色自身外貌、表情、穿着与动作，不要写场景或画风。V4/V4.5 最多 6 个角色，V5 最多 22 个角色；留空表示单人或不使用分框。
         """
         prompt = normalize_prompt(self._expand_grimoire(prompt))
@@ -7807,7 +7885,7 @@ class NAIGenerateImagePlugin(Star):
         if self.call_mode == "openai":
             if not self._has_openai_channel():
                 logger.warning(f"{LOG_TAG} [tool:NAI_Generate_Image] OpenAI 接口未配置")
-                yield "生成失败，未配置官方协议生图渠道地址，请告知用户在插件设置中填写渠道 1 或渠道 2 的接口地址。"
+                yield "生成失败，未配置 NovelAI 协议生图渠道地址，请告知用户在插件设置中填写渠道 1 或渠道 2 的接口地址。"
                 return
         else:
             if not self.image_gen_key:
@@ -7931,7 +8009,7 @@ class NAIGenerateImagePlugin(Star):
                     wrapped.append("{人物 [" + block + "] 人物}")
             prompt = normalize_prompt(", ".join([prompt] + wrapped))
             logger.info(
-                f"{LOG_TAG} [tool:NAI_Generate_Image] 直连模式多角色块已并入 prompt"
+                f"{LOG_TAG} [tool:NAI_Generate_Image] sta1n 协议多角色块已并入 prompt"
                 f" | chars={len(wrapped)}"
             )
 
@@ -8025,11 +8103,11 @@ class NAIGenerateImagePlugin(Star):
 
     @filter.command("price", alias={"价格", "点数"})
     async def price(self, event: AstrMessageEvent):
-        """试算传统 GET 直连的点数消耗，并实时查询余额。
+        """试算 sta1n 协议的点数消耗，并实时查询余额。
 
         不带参数时按插件默认配置试算；带 ``--steps``/``--size``/``--model``
         等参数时按指定值试算（参数与 /image 完全一致，但不会真的生图）。
-        传统 GET 直连按「步数 × 画质」档位计价，>28 步需走任务接口。
+        sta1n 协议按「步数 × 画质」档位计价，>28 步需走任务接口。
         """
         sender = event.get_sender_id() if hasattr(event, "get_sender_id") else "?"
         logger.info(f"{LOG_TAG} [cmd:price] 收到指令 | sender={sender}")
@@ -8059,8 +8137,8 @@ class NAIGenerateImagePlugin(Star):
         if self.call_mode == "openai":
             yield event.plain_result(
                 "当前调用模式为「OpenAI 兼容」，点数规则由该服务方决定，"
-                "本价目表仅适用于「传统 GET」直连模式（nai.sta1n.cn）。\n"
-                "可在插件设置中把调用模式切回「传统 GET」后再次查询。"
+                "本价目表仅适用于「sta1n 协议」（nai.sta1n.cn）。\n"
+                "可在插件设置中把调用模式切回「sta1n 协议」后再次查询。"
             )
             return
 
@@ -8074,7 +8152,7 @@ class NAIGenerateImagePlugin(Star):
         routed_steps = effective_transport_steps(steps, TRANSPORT_WEB_JOBS)
 
         lines = [
-            "💰 点数试算（传统 GET 直连）",
+            "💰 点数试算（sta1n 协议）",
             f"当前参数: {size} · {routed_steps} 步 · {model}",
             "生图通道: 任务接口 /api/web/jobs（支持 1-50 步、档位计价、失败退点）\n"
             "  上游无任务接口（旧版自建）时自动回退 GET 直链（≤28 步、基础档计价）",
@@ -8219,7 +8297,7 @@ class NAIGenerateImagePlugin(Star):
                 "✅ 开启" if getattr(self, "openai_enable_fallback", True) else "❌ 关闭"
             )
             lines.append(
-                "上游官方协议渠道: "
+                "上游 NovelAI 协议渠道: "
                 + " | ".join(ch_parts)
                 + f" | model={self.openai_api_model} | 自动备选={fallback_text}"
             )
@@ -8231,7 +8309,7 @@ class NAIGenerateImagePlugin(Star):
             if getattr(self, "enable_direct_failover", False):
                 sites = self._direct_failover_candidates()
                 if len(sites) > 1:
-                    lines.append(f"直连故障转移: ✅ 已启用（{len(sites)} 个候选站点，按顺序尝试）")
+                    lines.append(f"sta1n 故障转移: ✅ 已启用（{len(sites)} 个候选站点，按顺序尝试）")
                     for site in sites:
                         lines.append(
                             f"  {site['effective_order']}. {describe_site(site)}"
@@ -8239,7 +8317,7 @@ class NAIGenerateImagePlugin(Star):
                         )
                 else:
                     lines.append(
-                        "直连故障转移: ⚠️ 已启用但未配置备用直连站点，当前仅使用主站"
+                        "sta1n 故障转移: ⚠️ 已启用但未配置备用站点，当前仅使用主站"
                     )
         lines.append(
             f"绕过系统代理直连生图站: {'✅ 开启' if self.bypass_system_proxy else '❌ 关闭'}"

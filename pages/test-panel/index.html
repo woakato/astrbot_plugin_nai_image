@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>NAI 生图控制终端 // ENDFIELD PROTOCOL</title>
-  <link rel="stylesheet" href="./app.css?v=3.1.1" />
+  <link rel="stylesheet" href="./app.css?v=3.1.5" />
 </head>
 <body>
   <!-- 终末地等高线动态地形 Canvas + 底部工业网格 -->
@@ -27,7 +27,7 @@
             <span class="pulse-indicator"></span>
             <span class="tag-text">ENDFIELD PROTOCOL // SYSTEM 04</span>
           </div>
-          <h1 class="header-title">NAI 图像合成与测试终端</h1>
+          <h1 class="header-title">NAI <span class="wide-label">图像合成与测试终端</span><span class="phone-label">生图</span></h1>
           <p class="header-subtitle">
             <span class="sub-lead">TALOS-II TOPOLOGY ENGINE</span>
             <span class="sub-sep">/</span>
@@ -36,6 +36,13 @@
         </div>
       </div>
       <div class="header-right">
+        <button id="settingsBtn" type="button" class="btn-secondary tactical-btn gallery-entry" aria-haspopup="dialog" title="插件设置">
+          <!-- Lucide SlidersHorizontal -->
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/>
+          </svg>
+          设置
+        </button>
         <button id="galleryBtn" type="button" class="btn-secondary tactical-btn gallery-entry">
           <!-- Lucide Images icon, ISC license; see lucide-LICENSE.txt. -->
           <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -53,13 +60,21 @@
           <span id="baseUrlBadge" class="badge badge-info">--</span>
         </div>
       </div>
+      <nav id="mobileJump" aria-label="生图快捷定位">
+        <button type="button" data-target="callFormat">接入</button>
+        <button type="button" data-target="naiPrompt">提示词</button>
+        <button type="button" data-target="steps">参数</button>
+        <button type="button" data-target="slotRows">画风</button>
+        <button type="button" data-target="grimQuery">法典</button>
+        <button type="button" data-target="resultGrid">结果</button>
+      </nav>
     </header>
 
     <!-- 主体内容 -->
     <main class="app-main">
       <!-- 左侧：战术参数配置区 -->
       <section class="config-section">
-        <!-- 调用格式（NAI 直连 / OpenAI 兼容） -->
+        <!-- 调用格式（sta1n 协议 / NovelAI 协议） -->
         <div class="card tactical-card acrylic-card">
           <div class="card-header acrylic-header">
             <div class="card-num-box">
@@ -67,38 +82,38 @@
               <span class="card-sec-tag">FMT</span>
             </div>
             <div class="card-title-group">
-              <h2 class="card-title">调用格式 // CALL FORMAT</h2>
+              <h2 class="card-title">站点协议 // PROTOCOL</h2>
               <span class="card-sub-code">TRANSPORT_SELECT</span>
             </div>
           </div>
 
           <div class="card-body">
-            <!-- 分段式切换：传统 GET vs OpenAI 兼容 -->
+            <!-- 分段式切换：传统 GET vs NovelAI 协议 -->
             <div class="format-toggle-group" id="callFormat">
               <button type="button" class="format-toggle-btn active" data-format="direct">
                 <span class="format-toggle-dot"></span>
-                <span class="format-toggle-label">NAI 直连</span>
-                <span class="format-toggle-sub">传统 GET 接口</span>
+                <span class="format-toggle-label">sta1n 协议</span>
+                <span class="format-toggle-sub">nai.sta1n.cn</span>
               </button>
               <button type="button" class="format-toggle-btn" data-format="openai">
                 <span class="format-toggle-dot"></span>
-                <span class="format-toggle-label">官方协议接口</span>
-                <span class="format-toggle-sub">/ai 原生端点</span>
+                <span class="format-toggle-label">NovelAI 协议</span>
+                <span class="format-toggle-sub">/ai/ 兼容接口</span>
               </button>
             </div>
             <div class="field-hint" style="margin-top: 10px;">
               <span class="hint-icon">◈</span>
-              <span id="callFormatHint">直连 nai.sta1n.cn 原生接口生成。</span>
+              <span id="callFormatHint">适用于 nai.sta1n.cn 及兼容其接口的第三方站点。</span>
             </div>
             <div id="openaiConfigStatus" class="openai-config-status hidden">
               <span class="status-dot error"></span>
-              <span id="openaiConfigStatusText">未配置官方协议接口</span>
+              <span id="openaiConfigStatusText">未配置 NovelAI 协议</span>
             </div>
 
-            <!-- 官方协议渠道选择（仅官方协议格式显示） -->
+            <!-- NovelAI 协议渠道选择（仅 NovelAI 协议格式显示） -->
             <div id="openaiChannelWrap" class="field hidden" style="margin-top: 10px;">
               <div class="field-header">
-                <label class="field-label">官方协议渠道 // API CHANNEL</label>
+                <label class="field-label">NovelAI 协议渠道 // API CHANNEL</label>
                 <button id="openaiSetDefaultChannelBtn" type="button" class="btn-link hidden">
                   <span class="link-icon">★</span> 设为全局默认
                 </button>
@@ -110,7 +125,7 @@
               </div>
             </div>
 
-            <!-- 参考图上传（仅 OpenAI 兼容格式显示，最多 8 张；支持拖放与 Ctrl+V 粘贴） -->
+            <!-- 参考图上传（仅 NovelAI 协议格式显示，最多 8 张；支持拖放与 Ctrl+V 粘贴） -->
             <div id="refUploadWrap" class="field hidden">
               <div class="field-header">
                 <label class="field-label" for="refFile">参考图 // REFERENCE IMAGES</label>
@@ -142,7 +157,7 @@
 
             <!-- 紧凑双栏排布：参考模式 + 随机种子 / 重绘强度 + 附加噪声 -->
             <div class="grid-2 openai-compact-grid">
-              <!-- 参考图使用模式（仅 OpenAI 兼容格式显示） -->
+              <!-- 参考图使用模式（仅 NovelAI 协议格式显示） -->
               <div id="refModeWrap" class="field hidden">
                 <label class="field-label" for="refMode">参考图模式 // REF MODE</label>
                 <div class="select-wrap">
@@ -158,7 +173,7 @@
                 </div>
               </div>
 
-              <!-- 随机种子（仅 OpenAI 兼容格式显示） -->
+              <!-- 随机种子（仅 NovelAI 协议格式显示） -->
               <div id="openaiSeedWrap" class="field hidden">
                 <label class="field-label" for="openaiSeed">随机种子 // SEED</label>
                 <div class="input-wrap">
@@ -177,7 +192,7 @@
                 </div>
               </div>
 
-              <!-- 重绘强度（仅 OpenAI 兼容格式 + img2img 模式显示） -->
+              <!-- 重绘强度（仅 NovelAI 协议格式 + img2img 模式显示） -->
               <div id="refStrengthWrap" class="field hidden">
                 <label class="field-label" for="refStrength">重绘强度 // STRENGTH</label>
                 <div class="input-wrap">
@@ -197,7 +212,7 @@
                 </div>
               </div>
 
-              <!-- img2img 附加噪声（仅 OpenAI 兼容格式 + img2img 模式显示） -->
+              <!-- img2img 附加噪声（仅 NovelAI 协议格式 + img2img 模式显示） -->
               <div id="refNoiseWrap" class="field hidden">
                 <label class="field-label" for="refNoise">附加噪声 // NOISE</label>
                 <div class="input-wrap">
@@ -218,7 +233,7 @@
               </div>
             </div>
 
-            <!-- director-tools 图片处理动作（仅 OpenAI 兼容格式显示） -->
+            <!-- director-tools 图片处理动作（仅 NovelAI 协议格式显示） -->
             <div id="directorActionWrap" class="field hidden">
               <label class="field-label" for="directorAction">图片处理动作 // DIRECTOR TOOLS</label>
               <div class="select-wrap">
@@ -238,7 +253,7 @@
               </div>
             </div>
 
-            <!-- 多角色坐标控制（仅 OpenAI 兼容格式显示，§7） -->
+            <!-- 多角色坐标控制（仅 NovelAI 协议格式显示，§7） -->
             <div id="charListWrap" class="field hidden">
               <div class="field-header">
                 <label class="field-label">多角色坐标 // CHARACTERS</label>
@@ -410,7 +425,8 @@
               <!-- 步数 -->
               <div class="field">
                 <label class="field-label" for="steps">迭代步数 // STEPS</label>
-                <div class="input-wrap">
+                <div class="parameter-range">
+                  <input id="stepsRange" type="range" aria-label="迭代步数" />
                   <input id="steps" type="number" class="input acrylic-input" min="1" max="50" value="24" />
                 </div>
                 <div id="costBadge" class="cost-badge hidden">点数预估</div>
@@ -419,7 +435,8 @@
               <!-- Scale -->
               <div class="field">
                 <label class="field-label" for="scale">Prompt 引导 // SCALE</label>
-                <div class="input-wrap">
+                <div class="parameter-range">
+                  <input id="scaleRange" type="range" aria-label="提示词引导强度" />
                   <input id="scale" type="number" class="input acrylic-input" min="0" max="20" step="0.5" value="6" />
                 </div>
               </div>
@@ -427,8 +444,20 @@
               <!-- CFG Rescale -->
               <div class="field">
                 <label class="field-label" for="cfg">CFG Rescale 缩放</label>
-                <div class="input-wrap">
+                <div class="parameter-range">
+                  <input id="cfgRange" type="range" aria-label="引导重缩放" />
                   <input id="cfg" type="number" class="input acrylic-input" min="0" max="1" step="0.05" value="1" />
+                </div>
+              </div>
+
+              <div id="varietyWrap" class="field hidden">
+                <label class="field-label" for="variety">多样性 // VARIETY+</label>
+                <div class="select-wrap">
+                  <select id="variety" class="select acrylic-input">
+                    <option value="default">跟随设置</option>
+                    <option value="on">开启</option>
+                    <option value="off">关闭</option>
+                  </select>
                 </div>
               </div>
 
@@ -485,7 +514,7 @@
                 </svg>
               </div>
               <div class="btn-text-wrap">
-                <span class="btn-main-text">EXECUTE // 启动生图</span>
+                <span class="btn-main-text"><span class="wide-label">EXECUTE // </span>启动生图</span>
                 <span class="btn-sub-text">CTRL + ENTER</span>
               </div>
             </button>
@@ -497,13 +526,13 @@
                 </svg>
               </div>
               <div class="btn-text-wrap">
-                <span class="btn-main-text">TRIAL // 试用生成</span>
+                <span class="btn-main-text"><span class="wide-label">TRIAL // </span>试用生成</span>
               </div>
             </button>
 
-            <button id="resetBtn" type="button" class="btn-secondary tactical-btn">
+            <button id="resetBtn" type="button" class="btn-secondary tactical-btn" title="重置参数" aria-label="重置参数">
               <span class="btn-icon-symbol">↺</span>
-              <span>重置参数</span>
+              <span class="wide-label">重置参数</span>
             </button>
           </div>
         </div>
@@ -711,7 +740,7 @@
             </div>
 
             <div class="field">
-              <label class="field-label">法典检索 // GRIMOIRE LOOKUP</label>
+              <label class="field-label" for="grimQuery">法典检索 // GRIMOIRE LOOKUP</label>
               <div class="grimoire-search-row">
                 <input
                   id="grimQuery"
@@ -776,6 +805,30 @@
       </section>
     </main>
   </div>
+
+  <dialog id="settingsDialog" class="gallery-dialog settings-dialog" aria-labelledby="settingsTitle">
+    <header class="gallery-header">
+      <div class="gallery-heading">
+        <h2 class="gallery-title" id="settingsTitle">插件设置</h2>
+        <p class="gallery-hint">全局配置 // SYSTEM CONFIG</p>
+      </div>
+      <button type="button" class="gallery-icon-btn" id="settingsClose" aria-label="关闭设置" title="关闭设置">
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </header>
+    <div class="settings-body">
+      <nav id="settingsNav" aria-label="设置分类"></nav>
+      <select id="settingsCategory" aria-label="设置分类" class="select acrylic-input"></select>
+      <fieldset id="settingsFields"></fieldset>
+    </div>
+    <footer class="settings-footer">
+      <span id="settingsStatus" role="status"></span>
+      <button id="settingsUndo" type="button" class="btn-secondary tactical-btn" disabled>撤销修改</button>
+      <button id="settingsSave" type="button" class="btn-primary tactical-btn" disabled>保存设置</button>
+      <button id="settingsContinue" type="button" class="btn-secondary tactical-btn hidden">继续编辑</button>
+      <button id="settingsDiscard" type="button" class="btn-secondary tactical-btn hidden">放弃修改</button>
+    </footer>
+  </dialog>
 
   <dialog id="galleryDialog" class="gallery-dialog" aria-labelledby="galleryTitle">
     <div class="gallery-header">
@@ -855,7 +908,7 @@
           <div class="gallery-prompt-head">
             <h3 class="gallery-prompt-title">提示词</h3>
             <div class="gallery-prompt-actions">
-              <button id="galleryUseAsRef" type="button" class="btn-secondary tactical-btn btn-sm" title="将此图添加到官方协议参考图">设为参考图</button>
+              <button id="galleryUseAsRef" type="button" class="btn-secondary tactical-btn btn-sm" title="将此图添加到 NovelAI 协议参考图">设为参考图</button>
               <button id="galleryApplyPrompt" type="button" class="btn-secondary tactical-btn btn-sm" title="将提示词和已保存参数填入面板">填入面板</button>
               <button id="galleryCopyPrompt" type="button" class="gallery-copy-btn" title="复制提示词" aria-label="复制提示词">
                 <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -885,6 +938,7 @@
     </div>
   </dialog>
 
-  <script src="./app.js?v=3.1.2"></script>
+  <script src="./settings.js?v=3.1.4"></script>
+  <script src="./app.js?v=3.1.5"></script>
 </body>
 </html>

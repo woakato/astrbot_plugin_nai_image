@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import base64
 import io
+import os
 import re
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +22,7 @@ _SAFE_METADATA_KEYS = (
     "steps",
     "scale",
     "cfg",
+    "variety",
     "sampler",
     "seed",
     "negative",
@@ -31,6 +35,23 @@ _SAFE_METADATA_KEYS = (
     "workflow_kind",
 )
 _SIDECAR_SUFFIXES = (".prompt.txt", ".yaml", ".json")
+_THUMBNAIL_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="nai-thumb")
+
+
+@lru_cache(maxsize=256)
+def _thumbnail(path: Path, mtime_ns: int, size: int) -> tuple[int, int, str]:
+    """Cache only the encoded preview, keyed by file version."""
+    with Image.open(path) as image:
+        if image.format not in _MIME_TYPES:
+            raise ValueError("Unsupported gallery image format")
+        width, height = image.size
+        image.draft("RGB", (320, 320))
+        image.thumbnail((320, 320))
+        with io.BytesIO() as buffer:
+            ImageOps.exif_transpose(image).convert("RGB").save(
+                buffer, format="JPEG", quality=80
+            )
+            return width, height, base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
 def _safe_history_child(history_dir: Path, path: Path) -> bool:
@@ -104,14 +125,15 @@ def list_gallery_images(
     """
     records = []
     if history_dir.is_dir():
-        for image_path in history_dir.iterdir():
-            if not _IMAGE_NAME.fullmatch(image_path.name) or image_path.is_symlink():
-                continue
-            try:
-                if image_path.is_file():
-                    records.append((image_path.stat(), image_path))
-            except FileNotFoundError:
-                continue
+        with os.scandir(history_dir) as entries:
+            for entry in entries:
+                if not _IMAGE_NAME.fullmatch(entry.name):
+                    continue
+                try:
+                    if entry.is_file(follow_symlinks=False):
+                        records.append((entry.stat(follow_symlinks=False), Path(entry.path)))
+                except FileNotFoundError:
+                    continue
     records.sort(key=lambda item: (item[0].st_mtime_ns, item[1].name), reverse=True)
     all_total = len(records)
 
@@ -149,7 +171,12 @@ def list_gallery_images(
         offset = ((total - 1) // limit) * limit
 
     items = []
-    for stat, image_path, cached_prompt, cached_meta in filtered[offset : offset + limit]:
+    page = filtered[offset : offset + limit]
+    previews = [
+        _THUMBNAIL_POOL.submit(_thumbnail, path, stat.st_mtime_ns, stat.st_size)
+        for stat, path, _, _ in page
+    ]
+    for (stat, image_path, cached_prompt, cached_meta), preview in zip(page, previews):
         prompt = (
             cached_prompt
             if tokens
@@ -176,18 +203,7 @@ def list_gallery_images(
             "workflow_kind": str(meta.get("workflow_kind") or ""),
         }
         try:
-            with Image.open(image_path) as image:
-                if image.format not in _MIME_TYPES:
-                    raise ValueError("Unsupported gallery image format")
-                item["width"], item["height"] = image.size
-                image.draft("RGB", (320, 320))
-                thumbnail = ImageOps.exif_transpose(image)
-                thumbnail.thumbnail((320, 320))
-                with io.BytesIO() as buffer:
-                    thumbnail.convert("RGB").save(buffer, format="JPEG", quality=80)
-                    item["thumbnail_b64"] = base64.b64encode(buffer.getvalue()).decode(
-                        "ascii"
-                    )
+            item["width"], item["height"], item["thumbnail_b64"] = preview.result()
         except (OSError, ValueError, Image.DecompressionBombError):
             pass
         items.append(item)

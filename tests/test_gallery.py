@@ -46,6 +46,22 @@ def test_gallery_paginates_newest_images_and_only_returns_thumbnails(tmp_path):
         assert thumb.size == (320, 240)
 
 
+def test_gallery_reuses_preview_until_image_changes(tmp_path, monkeypatch):
+    path = tmp_path / "nai_1.png"
+    saved_image(path)
+    first = list_gallery_images(tmp_path, 0, 12)["items"][0]
+    path.with_suffix(".prompt.txt").write_text("updated", encoding="utf-8")
+    with monkeypatch.context() as patch:
+        patch.setattr(Image, "open", lambda *_: pytest.fail("decoded twice"))
+        second = list_gallery_images(tmp_path, 0, 12)["items"][0]
+    assert second["thumbnail_b64"] == first["thumbnail_b64"]
+    assert second["prompt_preview"] == "updated"
+    saved_image(path, size=(128, 256))
+    third = list_gallery_images(tmp_path, 0, 12)["items"][0]
+    assert third["thumbnail_b64"] != first["thumbnail_b64"]
+    assert third["width"] == 128
+
+
 def test_gallery_exposes_prompt_preview_and_full_prompt(tmp_path):
     image = tmp_path / "nai_1.png"
     saved_image(image)

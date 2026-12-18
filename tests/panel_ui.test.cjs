@@ -67,6 +67,7 @@ before(async () => {
     const types = {
       "index.html": "text/html; charset=utf-8",
       "app.js": "application/javascript; charset=utf-8",
+      "settings.js": "application/javascript; charset=utf-8",
       "app.css": "text/css; charset=utf-8",
     };
     if (!types[filename]) {
@@ -180,6 +181,7 @@ async function withPanel(settings, callback) {
       window.AstrBotPluginPage = {
         ready: async () => {},
         apiGet: async (endpoint) => {
+          if (endpoint.endsWith("/settings")) return wrap(structuredClone(settings.pluginSettings));
           if (endpoint.endsWith("/load_cache")) return wrap(structuredClone(state.cache));
           if (endpoint.endsWith("/config")) return wrap({
             image_gen_key: "",
@@ -206,6 +208,14 @@ async function withPanel(settings, callback) {
         },
         apiPost: async (endpoint, body) => {
           state.calls.push({ endpoint, body: structuredClone(body) });
+          if (endpoint.endsWith("/settings_save")) {
+            for (const group of settings.pluginSettings.groups) {
+              for (const field of group.fields) {
+                if (field.key in body.changes) field.value = body.changes[field.key];
+              }
+            }
+            return wrap(structuredClone(settings.pluginSettings));
+          }
           if (endpoint.endsWith("/save_cache")) {
             state.cache = structuredClone(body);
             return { status: "ok" };
@@ -455,6 +465,73 @@ test("OpenAI mode keeps the direct-only trial disabled", async () => {
   });
 });
 
+test("plugin settings save only edits and preserve generation draft", async () => {
+  const result = spawnSync(process.env.PYTHON || "python", ["-c", `
+import json
+from panel_settings import describe_settings
+schema = json.load(open('_conf_schema.json', encoding='utf-8'))
+print(json.dumps(describe_settings(schema, {'image_gen_key':'private'}, '42')))
+`], { cwd: repoRoot, encoding: "utf8" });
+  const pluginSettings = JSON.parse(result.stdout);
+  for (const width of [1440, 390]) {
+    await withPanel({ width, pluginSettings, wrapped: true }, async page => {
+      await page.locator("#naiPrompt").fill("draft");
+      await page.locator("#settingsBtn").click();
+      const dialog = page.locator("#settingsDialog");
+      assert.equal(await page.locator("#setting-image_gen_key").inputValue(), "");
+      await page.locator("#setting-request_timeout").fill("90");
+      for (let i = 0; i < pluginSettings.groups.length; i++) {
+        if (width === 390) await page.locator("#settingsCategory").selectOption({ index: i });
+        else await page.locator("#settingsNav button").nth(i).click();
+        assert.ok(await page.locator("#settingsFields").evaluate(el => el.scrollWidth <= el.clientWidth));
+        if (i === 2) await page.locator("#setting-steps").fill("29");
+        if (process.env.PANEL_SCREENSHOT_DIR && i < 3) await dialog.screenshot({
+          path: path.join(process.env.PANEL_SCREENSHOT_DIR, `settings-${width}-${i}.png`),
+        });
+      }
+      await page.locator("#setting-save_image_history").click();
+      await page.locator("#settingsSave").click();
+      const body = await page.evaluate(() => window.__panelTest.calls.find(c => c.endpoint.endsWith("/settings_save")).body);
+      assert.deepEqual(body, { revision: "42", changes: { request_timeout: 90, steps: 29, save_image_history: false } });
+      await page.keyboard.press("Escape");
+      assert.equal(await dialog.isVisible(), false);
+      assert.equal(await page.locator("#naiPrompt").inputValue(), "draft");
+      assert.equal(await page.locator("#steps").inputValue(), "24");
+      await page.locator("#settingsBtn").click();
+      await page.locator("#setting-save_image_history").click();
+      await page.keyboard.press("Escape");
+      await page.locator("#settingsContinue").click();
+      await page.locator("#settingsClose").click();
+      await page.locator("#settingsDiscard").click();
+      assert.equal(await dialog.isVisible(), false);
+    });
+  }
+});
+
+test("parameter sliders sync with numeric entry and reset", async () => {
+  for (const width of [390, 1440]) {
+    await withPanel({ width }, async (page) => {
+      for (const [key, value, next] of [["steps", "30", "31"], ["scale", "7", "7.5"], ["cfg", "0.5", "0.55"]]) {
+        const slider = page.locator(`#${key}Range`);
+        const field = page.locator(`#${key}`);
+        await field.fill(value);
+        assert.equal(await slider.inputValue(), value);
+        await slider.press("ArrowRight");
+        assert.equal(await field.inputValue(), next);
+        assert.ok(await slider.evaluate(el => el.clientWidth > 50 && el.parentNode.scrollWidth <= el.parentNode.clientWidth));
+      }
+      if (process.env.PANEL_SCREENSHOT_DIR) {
+        await page.locator(".grid-2").filter({ has: page.locator("#stepsRange") }).screenshot({
+          path: path.join(process.env.PANEL_SCREENSHOT_DIR, `parameters-${width}.png`),
+        });
+      }
+      await page.locator("#resetBtn").click();
+      assert.deepEqual(await page.locator(".parameter-range input[type=range]").evaluateAll(
+        inputs => inputs.map(input => input.value)), ["24", "6", "1"]);
+    });
+  }
+});
+
 test("gallery supports pagination, originals and downloads without changing the form", async () => {
   for (const width of [1440, 320]) {
     await withPanel({ width, galleryCount: 13, wrapped: true }, async (page) => {
@@ -529,6 +606,8 @@ test("gallery supports pagination, originals and downloads without changing the 
       );
       await page.locator("#galleryBack").click();
       await page.waitForFunction(() => document.querySelectorAll(".gallery-item").length === 12);
+      assert.equal(await page.evaluate(() => window.__panelTest.calls.filter(
+        call => call.endpoint.endsWith("/gallery")).length), 1);
       assert.equal(
         await page.locator('[data-gallery-name="nai_1.png"]').evaluate((button) =>
           button === document.activeElement
@@ -675,6 +754,43 @@ test("switching to OpenAI shows the loaded service configuration", async () => {
   });
 });
 
+test("grimoire actions undo only their own insertions across searches and manual edits", async () => {
+  const grimoireItems = [{ id: 1, title: "天空", clean_tags: "sky" }, { id: 2, title: "云", clean_tags: "clouds" }];
+  for (const width of [320, 390, 1440]) {
+    await withPanel({ width, grimoireItems }, async page => {
+      const prompt = page.locator("#naiPrompt");
+      const buttons = page.locator(".grimoire-item-head button");
+      await prompt.fill("sky, lake");
+      if (width < 500) {
+        await page.setViewportSize({ width, height: 720 });
+        assert.ok(await page.locator(".app-header").evaluate(el => el.offsetHeight < 135));
+        assert.ok(await page.locator(".sticky-action-dock").evaluate(el => el.offsetHeight < 80));
+        await page.locator('[data-target="grimQuery"]').click();
+      }
+      await page.locator("#grimQuery").fill("天空");
+      await page.locator("#btnGrimSearch").click();
+      await buttons.first().click();
+      await buttons.last().click();
+      assert.equal(await prompt.inputValue(), "sky, lake, sky, clouds");
+      await page.locator("#btnGrimSearch").click();
+      assert.equal(await buttons.first().textContent(), "撤销插入");
+      await prompt.fill("blue sky, lake, sky, clouds");
+      await prompt.fill("blue sky, lake, sky, clouds, sun");
+      await buttons.first().click();
+      assert.equal(await prompt.inputValue(), "blue sky, lake, clouds, sun");
+      await buttons.last().click();
+      assert.equal(await prompt.inputValue(), "blue sky, lake, sun");
+      await prompt.fill("");
+      await buttons.first().click();
+      await buttons.last().click();
+      await buttons.first().click();
+      assert.equal(await prompt.inputValue(), "clouds");
+      await prompt.fill("cloudy");
+      assert.equal(await buttons.last().textContent(), "插入提示词");
+    });
+  }
+});
+
 test("grimoire search follows the panel model", async () => {
   await withPanel({}, async (page) => {
     await page.locator("#model").selectOption("nai-diffusion-5-full");
@@ -762,6 +878,7 @@ test("call_mode=openai initializes accurate Starbridge header status and survive
     },
   }, async (page) => {
     assert.equal(await page.locator('[data-format="openai"]').evaluate((el) => el.classList.contains("active")), true);
+    assert.deepEqual(await page.locator(".format-toggle-label").allTextContents(), ["sta1n 协议", "NovelAI 协议"]);
     const tokenText = await page.locator("#tokenBadge").textContent();
     assert.match(tokenText, /API KEY: 已就绪/);
     assert.match(tokenText, /星桥/);
@@ -772,7 +889,7 @@ test("call_mode=openai initializes accurate Starbridge header status and survive
 
     // Switching to direct mode updates header badges to direct token status
     await page.locator('[data-format="direct"]').click();
-    assert.match(await page.locator("#tokenBadge").textContent(), /直连 TOKEN: 未配置/);
+    assert.match(await page.locator("#tokenBadge").textContent(), /sta1n TOKEN: 未配置/);
     assert.equal(await page.locator("#baseUrlBadge").textContent(), "https://nai.sta1n.cn");
 
     // Reset must return to configured call_mode ("openai"), NOT force "direct"
@@ -986,12 +1103,12 @@ test("gallery source filter, companion badge, and use-as-reference work cleanly"
   });
 });
 
-test("cross-stack gallery contract hides source filter when backend lacks source support", async () => {
+test("cross-stack gallery contract matches source support before and after search", async () => {
   const realPayload = tryQueryRealPythonGallery();
   const scenarios = [
-    { name: "main-schema-no-source", settings: { galleryCount: 2, omitGallerySource: true, wrapped: true } },
+    { name: "main-schema-no-source", supportsSource: false, settings: { galleryCount: 2, omitGallerySource: true, wrapped: true } },
     ...(realPayload
-      ? [{ name: "live-python-gallery_service", settings: { realGalleryPayload: realPayload, wrapped: true } }]
+      ? [{ name: "live-python-gallery_service", supportsSource: true, settings: { realGalleryPayload: realPayload, wrapped: true } }]
       : []),
   ];
 
@@ -1002,8 +1119,8 @@ test("cross-stack gallery contract hides source filter when backend lacks source
       await page.waitForFunction(() => document.querySelectorAll(".gallery-item").length === 2);
       assert.equal(
         await page.locator("#gallerySourceFilter").isVisible(),
-        false,
-        `${scenario.name}: source filter must stay hidden when backend omits source`
+        scenario.supportsSource,
+        `${scenario.name}: unexpected source filter visibility`
       );
       const galleryCalls = await page.evaluate(() =>
         window.__panelTest.calls.filter((call) => call.endpoint.endsWith("/gallery"))
@@ -1018,7 +1135,7 @@ test("cross-stack gallery contract hides source filter when backend lacks source
       }
       await page.locator("#gallerySearch").fill("sample 1");
       await page.waitForFunction(() => document.querySelectorAll(".gallery-item").length === 1);
-      assert.equal(await page.locator("#gallerySourceFilter").isVisible(), false);
+      assert.equal(await page.locator("#gallerySourceFilter").isVisible(), scenario.supportsSource);
       await page.locator("#galleryClose").click();
     });
   }
@@ -1258,12 +1375,14 @@ test("character rows follow model limit (V4.5=6, V5=22) without losing typed row
 
     // Switching to V4.5 disables #charAdd and caps submission to 6 while keeping DOM rows intact
     await page.locator("#model").selectOption("nai-diffusion-4-5-full");
+    await page.locator("#variety").selectOption("on");
     assert.equal(await page.locator("#charList .char-row").count(), 8);
     assert.equal(await page.locator("#charAdd").isDisabled(), true);
     assert.match(await page.locator("#charLimitHint").textContent(), /最多 6 个/);
 
     await page.evaluate(() => { window.__panelTest.calls.length = 0; });
     const v4Body = await generate(page);
+    assert.equal(v4Body.variety, true);
     assert.equal(v4Body.characters.length, 6);
 
     // Switching back to V5 re-enables #charAdd and restores sending all 8 rows
@@ -1271,6 +1390,8 @@ test("character rows follow model limit (V4.5=6, V5=22) without losing typed row
     assert.equal(await page.locator("#charAdd").isDisabled(), false);
     await page.evaluate(() => { window.__panelTest.calls.length = 0; });
     const v5RestoredBody = await generate(page);
+    assert.equal(await page.locator("#variety").isVisible(), false);
+    assert.equal(v5RestoredBody.variety, undefined);
     assert.equal(v5RestoredBody.characters.length, 8);
 
     // Adding up to 22 disables #charAdd on V5

@@ -134,6 +134,25 @@ def test_schema_no_longer_exposes_compatible_profile():
     assert call["allow_redirects"] is False
 
 
+def test_v45_rescale_and_variety_defaults_overrides_and_history():
+    value = plugin()
+    value.cfg_value = 0.85
+    value.openai_variety = True
+    model = "nai-diffusion-4-5-full"
+    assert generate(value, model=model)[1] == "ok"
+    params = value._session.calls[-1]["body"]["parameters"]
+    assert params["cfg_rescale"] == 0.85 and params["skip_cfg_above_sigma"] == 19
+    assert "uncond_scale" not in params
+    assert generate(value, model=model, cfg=0, variety=False)[1] == "ok"
+    params = value._session.calls[-1]["body"]["parameters"]
+    assert params["cfg_rescale"] == 0 and "skip_cfg_above_sigma" not in params
+    history = value._archive_generated_image.await_args.args[1]
+    assert history["cfg"] == 0 and history["variety"] is False
+    assert generate(value, variety=True)[1] == "ok"
+    params = value._session.calls[-1]["body"]["parameters"]
+    assert "cfg_rescale" not in params and "skip_cfg_above_sigma" not in params
+
+
 def test_native_generation_preserves_zero_values_roles_and_history():
     value = plugin()
     images, reason = generate(
@@ -281,7 +300,7 @@ def test_v5_vibe_mode_fails_before_encoding_or_model_fallback(model):
         value, model=model, reference_mode="vibe", reference_image_bytes=png()
     )
     assert images == [] and "V5" in reason
-    assert "官方协议接口" in _format_generate_error(reason)
+    assert "NovelAI 协议接口" in _format_generate_error(reason)
     assert value._session.calls == []
 
 

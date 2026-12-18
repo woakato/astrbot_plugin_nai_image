@@ -702,5 +702,5 @@ def test_format_error_http_400_keeps_parameter_hint():
 
 def test_format_error_starbridge_message_uses_native_protocol_prefix():
     msg = _format_generate_error("starbridge | 模型不支持")
-    assert "官方协议接口" in msg
+    assert "NovelAI 协议接口" in msg
     assert "模型不支持" in msg

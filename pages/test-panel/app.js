@@ -3,7 +3,7 @@
  *
  * 包含：
  *   - 双提示词框：NAI 风格 + 自然语言
- *   - OpenAI 兼容格式：多张参考图（最多 8 张，Vibe / 精准参考支持逐图强度，
+ *   - NovelAI 协议格式：多张参考图（最多 8 张，Vibe / 精准参考支持逐图强度，
  *     精准参考可逐图指定 base_caption）、img2img 重绘、噪声、种子、
  *     director-tools 图片处理动作、多角色坐标控制与完整模型列表
  *     （对齐接口文档 §4-§9）
@@ -27,6 +27,7 @@
     costBadge: $("costBadge"),
     scale: $("scale"),
     cfg: $("cfg"),
+    variety: $("variety"),
     noiseSchedule: $("noiseSchedule"),
     model: $("model"),
     count: $("count"),
@@ -152,6 +153,7 @@
   let gallerySourceSupported = false;
   let gallerySearchTimer = null;
   let galleryItems = [];
+  let galleryPage = null;
   let galleryIndex = -1;
   let galleryCurrentImage = null;
   let galleryRequest = 0;
@@ -160,7 +162,7 @@
   // 点数用量统计：当前窗口天数与后端快照
   let usageDays = 7;
   let usageData = null;
-  // 本地上传参考图列表（官方协议接口）：{ b64, dataUrl, name, strength, caption }
+  // 本地上传参考图列表（NovelAI 协议）：{ b64, dataUrl, name, strength, caption }
   let referenceImages = [];
   // 精准参考描述默认值（后端配置下发，新参考图卡片初始化用）
   let defaultDirectorCaption = "character&style";
@@ -171,20 +173,21 @@
   let currentCallFormat = "direct";
   let hasCachedCallFormat = false;
   let hasCachedModel = false;
+  let hasCachedCfg = false;
   let hasCachedRefMode = false;
-  // 面板当前选用的官方协议渠道："auto" | "primary" | "backup"
+  // 面板当前选用的 NovelAI 协议渠道："auto" | "primary" | "backup"
   let currentOpenaiChannel = "auto";
-  let upstreamLabel = "官方协议接口";
+  const upstreamLabel = "NovelAI 协议";
   // 分段切换按钮引用
   let formatToggleBtns = [];
-  // 官方协议模型列表（后端配置接口下发，用于切换格式时替换模型下拉项）
+  // NovelAI 协议模型列表（后端配置接口下发，用于切换格式时替换模型下拉项）
   let openaiModels = [
     "nai-diffusion-5-full",
     "nai-diffusion-5-curated",
     "nai-diffusion-4-5-full",
     "nai-diffusion-4-5-curated",
   ];
-  // NAI 直连模式可用的模型下拉项
+  // sta1n 协议模式可用的模型下拉项
   const DIRECT_MODEL_OPTIONS = [
     { value: "nai-diffusion-4-5-full", label: "V4.5 完整版 [4.5_FULL]" },
     { value: "nai-diffusion-5-full", label: "V5 完整版 [5.0_FULL]" },
@@ -458,6 +461,7 @@
         document.hidden ||
         isGenerating ||
         (els.galleryDialog && els.galleryDialog.open) ||
+        $("settingsDialog").open ||
         activeLightbox
       );
     }
@@ -525,7 +529,7 @@
   function getCachedFields() {
     return [
       "naiPrompt", "nlPrompt", "sampler", "size", "steps", "scale",
-      "cfg", "noiseSchedule", "model", "count", "style", "customArtists", "negative",
+      "cfg", "variety", "noiseSchedule", "model", "count", "style", "customArtists", "negative",
       "refStrength", "refMode", "refNoise", "openaiSeed", "directorAction"
     ];
   }
@@ -576,6 +580,7 @@
         hasCachedRefMode = true;
       }
       cachedStyle = data.style == null ? null : String(data.style);
+      hasCachedCfg = data.cfg != null && data.cfg !== "";
       getCachedFields().forEach((key) => {
         const el = els[key];
         if (el && data[key] != null) {
@@ -639,7 +644,7 @@
     }
   }
 
-  // ===== 顶栏实时网络与凭据状态同步（按实际生效模式区分直连 / 官方协议） =====
+  // ===== 顶栏实时网络与凭据状态同步（按实际生效模式区分sta1n / NovelAI 协议） =====
   function extractHostLabel(rawUrl) {
     const text = String(rawUrl || "").trim();
     if (!text || text === "未配置" || text === "--") return "";
@@ -697,7 +702,7 @@
         setBadge(els.tokenBadge, "API KEY: 未配置", "badge-error");
       }
 
-      setBadge(els.baseUrlBadge, rawBase || "官方协议未配置", rawBase ? "badge-info" : "badge-neutral");
+      setBadge(els.baseUrlBadge, rawBase || "NovelAI 协议未配置", rawBase ? "badge-info" : "badge-neutral");
       if (els.headerEndpointSub) {
         const host = extractHostLabel(rawBase);
         els.headerEndpointSub.textContent = host
@@ -708,9 +713,9 @@
     }
 
     if (panelConfig.image_gen_key === "已配置") {
-      setBadge(els.tokenBadge, "直连 TOKEN: 已配置", "badge-success");
+      setBadge(els.tokenBadge, "sta1n TOKEN: 已配置", "badge-success");
     } else {
-      setBadge(els.tokenBadge, "直连 TOKEN: 未配置", "badge-error");
+      setBadge(els.tokenBadge, "sta1n TOKEN: 未配置", "badge-error");
     }
     const directUrl = panelConfig.base_url || "--";
     setBadge(els.baseUrlBadge, directUrl, "badge-info");
@@ -721,21 +726,26 @@
   }
 
   // ===== 加载配置与网络状态 =====
-  async function loadTokenStatus() {
+  async function loadTokenStatus(preserveDraft = false) {
     try {
       const bridge = await getBridge();
       const resp = await bridge.apiGet("test_panel/config");
       const config = (resp && resp.data) ? resp.data : resp;
       panelConfig = config;
+      els.variety.options[0].textContent = `跟随设置（${config.openai_variety ? "开启" : "关闭"}）`;
+      if (!preserveDraft && !hasCachedCfg && config.cfg != null) {
+        els.cfg.value = String(config.cfg);
+        syncParameterRanges();
+      }
       // 未命中显式缓存时，严格跟随插件后端的 call_mode（修复默认写死 direct 导致的误报）
-      if (!hasCachedCallFormat && (config.call_mode === "openai" || config.call_mode === "direct")) {
+      if (!preserveDraft && !hasCachedCallFormat && (config.call_mode === "openai" || config.call_mode === "direct")) {
         currentCallFormat = config.call_mode;
       }
       // 点数预估开关（后端下发 show_cost_estimate）：徽标是否展示
       if (typeof config.show_cost_estimate === "boolean") {
         panelShowCostEstimate = config.show_cost_estimate;
       }
-      // 后端下发的 OpenAI 兼容模型列表（对齐接口文档 §9）
+      // 后端下发的 NovelAI 协议模型列表（对齐接口文档 §9）
       if (Array.isArray(config.openai_models) && config.openai_models.length) {
         openaiModels = config.openai_models;
       }
@@ -756,14 +766,11 @@
       ) {
         defaultDirectorStrength = directorStrength;
       }
-      // 第三方官方协议配置状态（仅在第三方模式展示）
-      upstreamLabel = "官方协议接口";
-      const upstreamEndpoint = "/ai";
-      const upstreamButton = els.callFormat.querySelector('[data-format="openai"]');
-      if (upstreamButton) {
-        upstreamButton.querySelector(".format-toggle-label").textContent = upstreamLabel;
-        upstreamButton.querySelector(".format-toggle-sub").textContent =
-          upstreamEndpoint + " 原生端点";
+      if (preserveDraft) {
+        renderOpenaiChannelSelector();
+        updateCostBadge();
+        updateHeaderNetStatus();
+        return;
       }
       setCallFormat(currentCallFormat);
       // 首次加载且无缓存时，自动同步后端配置的默认模型与参考图模式
@@ -809,7 +816,7 @@
     { value: "4K方图", baseCost: 25 },
   ];
 
-  // OpenAI 兼容格式直接用像素分辨率（接口文档 §12.1），与 GET 分档名一一对应：
+  // NovelAI 协议格式直接用像素分辨率（接口文档 §12.1），与 GET 分档名一一对应：
   // 分档名经后端映射后的实际分辨率即为此处的 value。
   const OPENAI_SIZE_OPTIONS = [
     { value: "832x1216", tier: "竖图", baseCost: 1 },
@@ -862,8 +869,8 @@
     return opt ? opt.baseCost : 1;
   }
 
-  // 实时刷新点数预估徽标（直连格式显示步数×画质档位；OpenAI 格式隐藏）。
-  // 直连通道固定为任务接口优先（1-50 步档位计价），上游不支持时自动回退 GET 直链。
+  // 实时刷新点数预估徽标（sta1n格式显示步数×画质档位；OpenAI 格式隐藏）。
+  // sta1n通道固定为任务接口优先（1-50 步档位计价），上游不支持时自动回退 GET 直链。
   function updateCostBadge() {
     const badge = els.costBadge;
     if (!badge) return;
@@ -908,7 +915,7 @@
       const elOpt = document.createElement("option");
       elOpt.value = opt.value;
       if (isOpenai) {
-        // 官方协议模式不显示直连站点 Anlas 点数，避免误导
+        // NovelAI 协议模式不显示 sta1n 协议站点 Anlas 点数，避免误导
         elOpt.textContent = opt.text;
       } else {
         const cost = Math.max(opt.baseCost, getModelCostFloor(curModel));
@@ -947,6 +954,8 @@
     const isOpenai = currentCallFormat === "openai";
     const modelName = String(els.model?.value || "");
     const isV5 = isOpenai && modelName.startsWith("nai-diffusion-5-");
+    $("varietyWrap").classList.toggle("hidden", !isOpenai || !modelName.startsWith("nai-diffusion-4-5-"));
+    els.cfg.closest(".field").classList.toggle("hidden", isV5);
 
     if (els.noiseSchedule) {
       Array.from(els.noiseSchedule.options).forEach((opt) => {
@@ -984,8 +993,8 @@
     updateCharRowsUI();
   }
 
-  // 按当前调用格式替换模型下拉项：直连只有 V4.5/V5 完整版，
-  // OpenAI 兼容格式展示接口文档 §9 的完整模型列表。
+  // 按当前调用格式替换模型下拉项：sta1n只有 V4.5/V5 完整版，
+  // NovelAI 协议格式展示接口文档 §9 的完整模型列表。
   function updateModelOptionsUI() {
     const curModel = els.model.value;
     els.model.innerHTML = "";
@@ -1054,10 +1063,13 @@
       body.custom_artists = els.customArtists.value.trim();
     }
 
-    // OpenAI 兼容格式：附带本地上传的多张参考图（§5.2 最多 8 张）、逐图
+    // NovelAI 协议格式：附带本地上传的多张参考图（§5.2 最多 8 张）、逐图
     // 强度/精准参考描述、img2img 重绘参数、种子、参考图使用模式与
     // director-tools 动作（对齐接口文档 §4-§8）
     if (body.call_format === "openai") {
+      if (body.model.startsWith("nai-diffusion-4-5-") && els.variety.value !== "default") {
+        body.variety = els.variety.value === "on";
+      }
       if (currentOpenaiChannel && currentOpenaiChannel !== "auto") {
         body.channel = currentOpenaiChannel;
       }
@@ -1240,7 +1252,7 @@
     return chars;
   }
 
-  // ===== 多张参考图管理（OpenAI 兼容格式 §5.2，最多 8 张） =====
+  // ===== 多张参考图管理（NovelAI 协议格式 §5.2，最多 8 张） =====
   const MAX_REF_IMAGES = 8;
   const REF_CAPTIONS = ["character&style", "character", "style"];
 
@@ -1581,11 +1593,17 @@
   }
 
   // ===== UI 状态控制 =====
+  function jumpToPanel(id) {
+    const target = $(id).closest(id === "grimQuery" ? ".field" : ".card");
+    target?.scrollIntoView({ block: "start" });
+  }
+
   function setLoading(loading) {
     if (loading) {
       hide(els.emptyState);
       hide(els.errorState);
       show(els.loadingState);
+      if (window.matchMedia("(max-width: 820px)").matches) jumpToPanel("resultGrid");
     } else {
       hide(els.loadingState);
     }
@@ -1601,6 +1619,7 @@
     hideMergeInfo();
     show(els.errorState);
     els.errorMsg.textContent = msg || "未知错误";
+    if (!isGenerating && window.matchMedia("(max-width: 820px)").matches) jumpToPanel("resultGrid");
   }
 
   function hideError() {
@@ -1627,7 +1646,7 @@
       galgame: "GalGame风",
       custom: "自定义",
     };
-    const formatLabel = requestBody.call_format === "openai" ? getActiveOpenaiChannelLabel(requestBody.channel) : "NAI直连";
+    const formatLabel = requestBody.call_format === "openai" ? getActiveOpenaiChannelLabel(requestBody.channel) : "sta1n 协议";
     const metaText = `${styleNames[requestBody.style] || requestBody.style} · ${sizeDisplayName(requestBody.size)} · ${images.length} UNIT · ${formatLabel}`;
     setBadge(els.resultMeta, metaText, "badge-tech-success");
     show(els.resultMeta);
@@ -1670,7 +1689,7 @@
       refBtn.type = "button";
       refBtn.className = "result-item-action result-item-action-ref";
       refBtn.textContent = "设为参考图";
-      refBtn.title = "添加到官方协议参考图列表";
+      refBtn.title = "添加到 NovelAI 协议参考图列表";
       refBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         if (addRefFromDataUrl(entry.src, `generated_${idx + 1}.png`)) {
@@ -1827,7 +1846,7 @@
     document.body.removeChild(link);
   }
 
-  // ===== 重置参数（遵循后端实际 call_mode，不再强制踢回直连模式） =====
+  // ===== 重置参数（遵循后端实际 call_mode，不再强制踢回 sta1n 协议） =====
   function resetParams() {
     clearCache();
     const defaultFormat =
@@ -1835,11 +1854,14 @@
         ? panelConfig.call_mode
         : "direct";
     els.naiPrompt.value = "";
+    clearGrimoireInsertions();
     els.nlPrompt.value = "";
     els.sampler.value = "k_dpmpp_2m_sde";
     els.steps.value = "24";
     els.scale.value = "6";
-    els.cfg.value = "1";
+    els.cfg.value = String(panelConfig?.cfg ?? 1);
+    els.variety.value = "default";
+    syncParameterRanges();
     els.noiseSchedule.value = "karras";
     slotState.appliedId = null;
     els.style.value = slotState.enabled ? "custom" : "vertical";
@@ -1881,7 +1903,7 @@
     saveCache();
   }
 
-  // ===== 调用格式切换（NAI 直连 / OpenAI 兼容） =====
+  // ===== 调用格式切换（sta1n 协议 / NovelAI 协议） =====
   function initFormatToggle() {
     formatToggleBtns = Array.from(
       els.callFormat.querySelectorAll(".format-toggle-btn")
@@ -2109,8 +2131,8 @@
       show(els.charListWrap);
       if (els.openaiConfigStatus) show(els.openaiConfigStatus);
       els.callFormatHint.textContent =
-        `使用插件设置中的 ${upstreamLabel} 渠道地址和密钥。`;
-      els.trialBtn.title = "试用生成仅支持 NAI 直连格式";
+        `适用于星桥等兼容 NovelAI /ai/ 接口的第三方站点。`;
+      els.trialBtn.title = "试用生成仅支持 sta1n 协议";
     } else {
       hide(els.refUploadWrap);
       hide(els.refStrengthWrap);
@@ -2122,7 +2144,7 @@
       if (els.openaiConfigStatus) hide(els.openaiConfigStatus);
       if (els.openaiChannelWrap) hide(els.openaiChannelWrap);
       els.callFormatHint.textContent =
-        "直连 nai.sta1n.cn 原生接口生成。";
+        "适用于 nai.sta1n.cn 及兼容其接口的第三方站点。";
       els.trialBtn.title = "";
       loadTrialStatus();
     }
@@ -2602,7 +2624,8 @@
       ["size", "尺寸"],
       ["steps", "步数"],
       ["scale", "Scale"],
-      ["cfg", "CFG"],
+      ["cfg", "CFG Rescale"],
+      ["variety", "Variety+"],
       ["sampler", "采样器"],
       ["seed", "Seed"],
       ["mode", "模式"],
@@ -2611,6 +2634,7 @@
     labels.forEach(([key, label]) => {
       let value = metadata[key];
       if (value === undefined || value === null || value === "") return;
+      if (key === "variety") value = value ? "开启" : "关闭";
       if (key === "source") {
         value = sourceLabels[String(value).toLowerCase()] || value;
       }
@@ -2630,6 +2654,7 @@
     const meta = image.metadata && typeof image.metadata === "object" ? image.metadata : {};
     if (prompt) {
       els.naiPrompt.value = prompt;
+      clearGrimoireInsertions();
       els.nlPrompt.value = "";
     }
     if (meta.artist !== undefined && meta.artist !== null) {
@@ -2651,6 +2676,8 @@
     if (meta.steps != null) els.steps.value = String(meta.steps);
     if (meta.scale != null) els.scale.value = String(meta.scale);
     if (meta.cfg != null) els.cfg.value = String(meta.cfg);
+    els.variety.value = meta.variety == null ? "default" : meta.variety ? "on" : "off";
+    syncParameterRanges();
     if (meta.sampler && Array.from(els.sampler.options).some((o) => o.value === String(meta.sampler))) {
       els.sampler.value = String(meta.sampler);
     }
@@ -2670,7 +2697,7 @@
     els.galleryDialog.close();
   }
 
-  async function loadGallery(offset = 0, focusName = "") {
+  async function loadGallery(offset = 0, focusName = "", previousPage = null) {
     const request = ++galleryRequest;
     galleryOffset = offset;
     galleryItems = [];
@@ -2704,8 +2731,9 @@
     els.galleryImageNext.disabled = true;
     els.galleryRefresh.disabled = true;
     try {
-      const data = await getGalleryPage(offset, request);
+      const data = previousPage || await getGalleryPage(offset, request);
       if (!data) return;
+      galleryPage = data;
       const items = Array.isArray(data.items) ? data.items : [];
       const explicitUnsupported =
         data.supports_source_filter === false || data.source_filter_supported === false;
@@ -2892,6 +2920,7 @@
       const item = items[targetIndex];
       if (!item) throw new Error("图片列表已变化，请返回画廊刷新");
       galleryItems = items;
+      galleryPage = data;
       galleryOffset = actualOffset;
       galleryTotal = Number(data.total) || 0;
       await openGalleryImage(item, targetIndex, false);
@@ -2905,8 +2934,41 @@
     }
   }
 
+  const rangeKeys = ["steps", "scale", "cfg"];
+
+  function syncParameterRanges() {
+    for (const key of rangeKeys) $(key + "Range").value = els[key].value;
+  }
+
   // ===== 事件绑定 =====
   function bindEvents() {
+    $("mobileJump").addEventListener("click", event => {
+      const id = event.target.closest("button")?.dataset.target;
+      if (id) jumpToPanel(id);
+    });
+    els.naiPrompt.addEventListener("input", trackGrimoireEdits);
+    window.bindPanelSettings(getBridge, unwrapData, () => {
+      loadTokenStatus(true);
+      loadUsageStats();
+    });
+    for (const key of rangeKeys) {
+      const field = els[key];
+      const slider = $(key + "Range");
+      slider.min = field.min;
+      slider.max = field.max;
+      slider.step = field.step || "1";
+      slider.value = field.value;
+      slider.addEventListener("input", () => {
+        field.value = slider.value;
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      field.addEventListener("input", () => {
+        if (field.value !== "") slider.value = field.value;
+      });
+      field.addEventListener("change", () => {
+        field.value = slider.value;
+      });
+    }
     els.galleryBtn.addEventListener("click", () => {
       if (!els.galleryDialog.open) els.galleryDialog.showModal();
       loadGallery();
@@ -3000,7 +3062,7 @@
       }
     });
     els.galleryBack.addEventListener("click", () =>
-      loadGallery(galleryOffset, galleryItems[galleryIndex]?.name || ""));
+      loadGallery(galleryOffset, galleryItems[galleryIndex]?.name || "", galleryPage));
     els.galleryPrev.addEventListener("click", () =>
       loadGallery(Math.max(0, galleryOffset - GALLERY_PAGE_SIZE)));
     els.galleryNext.addEventListener("click", () =>
@@ -3022,6 +3084,7 @@
     els.galleryDialog.addEventListener("close", () => {
       galleryRequest++;
       galleryItems = [];
+      galleryPage = null;
       galleryIndex = -1;
       galleryCurrentImage = null;
       syncGallerySourceFilterUI(false);
@@ -3469,11 +3532,61 @@
     }
   }
 
-  function appendToNaiPrompt(text) {
-    if (!els.naiPrompt || !text) return;
-    const cur = els.naiPrompt.value.trim();
-    els.naiPrompt.value = cur ? `${cur}, ${text}` : text;
-    els.naiPrompt.dispatchEvent(new Event("input", { bubbles: true }));
+  const grimoireInsertions = new Map();
+  let trackedPrompt = "";
+
+  function refreshGrimoireActions() {
+    for (const button of $("grimResults").querySelectorAll("[data-entry]")) {
+      const inserted = grimoireInsertions.has(button.dataset.entry);
+      button.textContent = inserted ? "撤销插入" : "插入提示词";
+      button.classList.toggle("is-inserted", inserted);
+    }
+  }
+
+  function clearGrimoireInsertions() {
+    grimoireInsertions.clear();
+    trackedPrompt = els.naiPrompt.value;
+    refreshGrimoireActions();
+  }
+
+  // Move untouched ranges with edits; a manually rewritten entry no longer belongs to us.
+  function trackGrimoireEdits() {
+    const next = els.naiPrompt.value;
+    if (next === trackedPrompt) return;
+    const delta = next.length - trackedPrompt.length;
+    let start = 0, end = trackedPrompt.length;
+    while (start < end && trackedPrompt[start] === next[start]) start++;
+    while (end > start && end + delta > start && trackedPrompt[end - 1] === next[end + delta - 1]) end--;
+    for (const [key, range] of grimoireInsertions) {
+      if (range.start >= end) range.start += delta;
+      else if (range.start + range.text.length > start) grimoireInsertions.delete(key);
+    }
+    trackedPrompt = next;
+    refreshGrimoireActions();
+  }
+
+  function toggleGrimoireEntry(key, text) {
+    trackGrimoireEdits();
+    const prompt = els.naiPrompt;
+    const range = grimoireInsertions.get(key);
+    if (range) {
+      const before = prompt.value.slice(0, range.start);
+      const after = prompt.value.slice(range.start + range.text.length);
+      const prefix = range.prefix && before.endsWith(range.prefix) ? range.prefix.length : 0;
+      const suffix = !before && after.startsWith(", ") ? 2 : 0;
+      prompt.value = before.slice(0, before.length - prefix) + after.slice(suffix);
+      grimoireInsertions.delete(key);
+      for (const other of grimoireInsertions.values()) {
+        if (other.start > range.start) other.start -= prefix + range.text.length + suffix;
+      }
+    } else {
+      const prefix = !prompt.value.trim() || /[,，]\s*$/.test(prompt.value) ? "" : ", ";
+      grimoireInsertions.set(key, { start: prompt.value.length + prefix.length, text, prefix });
+      prompt.value += prefix + text;
+    }
+    trackedPrompt = prompt.value;
+    refreshGrimoireActions();
+    prompt.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
   function renderGrimoireResults(items) {
@@ -3501,8 +3614,10 @@
       const insert = document.createElement("button");
       insert.type = "button";
       insert.className = "btn btn-secondary tactical-btn";
-      insert.textContent = "插入提示词";
-      insert.addEventListener("click", () => appendToNaiPrompt(item.clean_tags || ""));
+      const text = (item.clean_tags || "").trim();
+      insert.disabled = !text;
+      insert.dataset.entry = String(item.id ?? text);
+      insert.addEventListener("click", () => toggleGrimoireEntry(insert.dataset.entry, text));
 
       head.append(title, insert);
 
@@ -3512,11 +3627,23 @@
 
       const tags = document.createElement("div");
       tags.className = "grimoire-item-tags";
-      tags.textContent = item.clean_tags || "";
+      if (text.length > 120 && window.matchMedia("(max-width: 820px)").matches) {
+        const details = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = `${text.slice(0, 56)}…`;
+        details.addEventListener("toggle", () => {
+          summary.textContent = details.open ? "收起标签" : `${text.slice(0, 56)}…`;
+        });
+        details.append(summary, text);
+        tags.append(details);
+      } else {
+        tags.textContent = text;
+      }
 
       card.append(head, meta, tags);
       e.grimResults.appendChild(card);
     });
+    refreshGrimoireActions();
   }
 
   async function searchGrimoire() {
@@ -3524,6 +3651,7 @@
     if (!e.grimQuery) return;
     const query = e.grimQuery.value.trim();
     if (!query) return;
+    if (window.matchMedia("(max-width: 820px)").matches) e.grimQuery.blur();
     if (e.grimResults) e.grimResults.textContent = "检索中…";
     try {
       const bridge = await getBridge();
@@ -3538,6 +3666,7 @@
         return;
       }
       renderGrimoireResults(Array.isArray(payload.items) ? payload.items : []);
+      if (window.matchMedia("(max-width: 820px)").matches) jumpToPanel("grimQuery");
     } catch (err) {
       if (e.grimResults) {
         e.grimResults.textContent = `检索失败：${err && err.message ? err.message : err}`;
@@ -3624,6 +3753,7 @@
     bindEvents();
     // 从后端恢复面板状态
     await loadCache();
+    syncParameterRanges();
     syncQuickNegativeUI();
     updateSizeOptionsUI();
     toggleCustomArtists();
