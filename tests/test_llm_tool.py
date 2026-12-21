@@ -1,10 +1,11 @@
 import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import astrbot.core
 import mcp
 import pytest
-
 from astrbot.api.event import MessageChain
 from astrbot.api.message_components import Image
 from astrbot.core.agent.hooks import BaseAgentRunHooks
@@ -12,6 +13,7 @@ from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.provider.entities import LLMResponse, ProviderRequest, TokenUsage
+from astrbot.core.provider.func_tool_manager import FunctionToolManager
 from astrbot.core.provider.provider import Provider
 
 try:
@@ -22,6 +24,7 @@ except ModuleNotFoundError as exc:
         raise
     from astrbot.core.astr_agent_tool_exec import FunctionToolExecutor
 
+import main
 from main import NAIGenerateImagePlugin
 
 
@@ -712,3 +715,323 @@ def test_character_blocks_also_expand_grimoire_macros():
     prompt_arg = plugin._generate_one.await_args.args[0]
     assert "{人物 [【法典:女仆装】, smile => expanded], {位置左} 人物}" in prompt_arg
     assert "{人物 [1boy => expanded], {位置右} 人物}" in prompt_arg
+
+
+def test_grimoire_tool_dynamically_mounts_filters_and_unmounts(monkeypatch):
+    assert NAIGenerateImagePlugin.NAI_Search_Grimoire.__doc__ == main.GRIMOIRE_TOOL_DESCRIPTION
+
+    # Default-off safety invariant: missing enable_llm_tool defaults to False even when enable_grimoire=True.
+    uninitialized = object.__new__(NAIGenerateImagePlugin)
+    uninitialized.enable_grimoire = True
+    manager = FunctionToolManager()
+    uninitialized._sync_grimoire_llm_tool(manager)
+    assert manager.get_func(main.GRIMOIRE_TOOL_NAME) is None
+
+    plugin = make_plugin((None, "unused"))
+    plugin.enable_llm_tool = True
+    plugin.enable_grimoire = False
+    plugin.model = "nai-diffusion-4-5-full"
+
+    # When grimoire is disabled, request filter strips NAI_Search_Grimoire but keeps NAI_Generate_Image.
+    original = ToolSet(
+        tools=[
+            FunctionTool(name="NAI_Generate_Image", description="", parameters={}),
+            FunctionTool(name="NAI_Search_Grimoire", description="", parameters={}),
+            FunctionTool(name="other_tool", description="", parameters={}),
+        ]
+    )
+    req = ProviderRequest(func_tool=original)
+    asyncio.run(plugin.filter_disabled_image_tools(FakeEvent(), req))
+    assert req.func_tool.names() == ["NAI_Generate_Image", "other_tool"]
+
+    # Dynamic mount/unmount via real FunctionToolManager follows enable_grimoire & enable_llm_tool.
+    plugin._sync_grimoire_llm_tool(manager)
+    assert manager.get_func(main.GRIMOIRE_TOOL_NAME) is None
+
+    plugin.enable_grimoire = True
+    plugin._sync_grimoire_llm_tool(manager)
+    registered = manager.get_func(main.GRIMOIRE_TOOL_NAME)
+    assert registered is not None
+    assert registered.description == main.GRIMOIRE_TOOL_DESCRIPTION
+    assert registered.parameters["properties"]["query"]["type"] == "string"
+    assert registered.handler_module_path == type(plugin).__module__
+    assert registered.active is True
+
+    # Invoke the registered functools.partial handler directly to verify the runtime call contract.
+    captured_calls = []
+
+    def fake_search_grimoire(query, limit, model_ver):
+        captured_calls.append((query, limit, model_ver))
+        return [
+            {
+                "title": "透明水彩",
+                "volume": "NAI4.5",
+                "category": "画风",
+                "clean_tags": "watercolor (medium), soft lighting",
+            }
+        ]
+
+    monkeypatch.setattr(main, "search_grimoire", fake_search_grimoire)
+    reply = asyncio.run(registered.handler(FakeEvent(), query="水彩"))
+    assert "透明水彩" in reply
+    assert "watercolor (medium), soft lighting" in reply
+    assert captured_calls == [("水彩", 8, "NAI4.5")]
+
+    # Enabled grimoire keeps NAI_Search_Grimoire in the request catalog unchanged.
+    req_enabled = ProviderRequest(func_tool=original)
+    asyncio.run(plugin.filter_disabled_image_tools(FakeEvent(), req_enabled))
+    assert req_enabled.func_tool is original
+
+    # Turning off enable_llm_tool unmounts NAI_Search_Grimoire cleanly.
+    plugin.enable_llm_tool = False
+    plugin._sync_grimoire_llm_tool(manager)
+    assert manager.get_func(main.GRIMOIRE_TOOL_NAME) is None
+
+
+def test_grimoire_tool_preserves_activation_and_metadata_across_refresh_and_reload(
+    monkeypatch,
+):
+    manager = FunctionToolManager()
+    manager.func_list.append(
+        FunctionTool(
+            name="NAI_Generate_Image",
+            description="generate",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "prompt": {"type": "string", "description": "提示词"},
+                    "style": {"type": "string", "description": "画风"},
+                    "size_cn": {"type": "string", "description": "尺寸"},
+                },
+            },
+        )
+    )
+
+    def build_instance():
+        inst = make_plugin((None, "unused"))
+        inst.enable_llm_tool = True
+        inst.enable_grimoire = True
+        inst.enable_artist_slots = False
+        inst.enable_character_blocks = False
+        inst.model = "nai-diffusion-4-5-full"
+        inst.context = SimpleNamespace(get_llm_tool_manager=lambda: manager)
+        inst._upstream_billing_task = None
+        inst._companion_cleanup_task = None
+        inst._session = None
+        inst.outfit_cache_text = None
+        inst._stop_proxy_server = AsyncMock()
+        return inst
+
+    plugin_v1 = build_instance()
+    plugin_v1._refresh_llm_tool_schema()
+    registered = manager.get_func(main.GRIMOIRE_TOOL_NAME)
+    assert registered is not None
+    assert registered.active is True
+
+    # Simulate admin disabling the tool and setting custom runtime metadata.
+    object.__setattr__(registered, "active", False)
+    object.__setattr__(registered, "execution_timeout", 42.0)
+    object.__setattr__(registered, "always_load", True)
+
+    add_calls = 0
+    real_add_func = manager.add_func
+
+    def counting_add_func(*args, **kwargs):
+        nonlocal add_calls
+        add_calls += 1
+        return real_add_func(*args, **kwargs)
+
+    monkeypatch.setattr(manager, "add_func", counting_add_func)
+
+    # Repeated schema refreshes on the same instance must NOT delete/re-add or clobber state.
+    plugin_v1.image_size = "横图"
+    plugin_v1._refresh_llm_tool_schema()
+    assert add_calls == 0
+    same_tool = manager.get_func(main.GRIMOIRE_TOOL_NAME)
+    assert same_tool is registered
+    assert same_tool.active is False
+    assert same_tool.execution_timeout == 42.0
+    assert same_tool.always_load is True
+
+    # Hot-reload: a newer instance from the same module rebinds the handler while preserving metadata.
+    plugin_v2 = build_instance()
+    plugin_v2._refresh_llm_tool_schema()
+    assert add_calls == 1
+    reloaded = manager.get_func(main.GRIMOIRE_TOOL_NAME)
+    assert reloaded is not None
+    assert reloaded is not registered
+    assert reloaded.handler.args == (plugin_v2,)
+    assert reloaded.handler_module_path == type(plugin_v2).__module__
+    assert reloaded.active is False
+    assert reloaded.execution_timeout == 42.0
+    assert reloaded.always_load is True
+
+    # Verify the rebound handler executes against plugin_v2.
+    monkeypatch.setattr(
+        main,
+        "search_grimoire",
+        lambda query, limit, model_ver: [
+            {
+                "title": "新中式旗袍",
+                "volume": model_ver,
+                "category": "服饰",
+                "clean_tags": "china dress",
+            }
+        ],
+    )
+    assert "新中式旗袍" in asyncio.run(reloaded.handler(FakeEvent(), query="旗袍"))
+
+    # Teardown race guard: old instance terminate() must not remove the new instance's tool.
+    asyncio.run(plugin_v1.terminate())
+    assert manager.get_func(main.GRIMOIRE_TOOL_NAME) is reloaded
+
+    # Owning instance terminate() cleanly removes its own tool.
+    asyncio.run(plugin_v2.terminate())
+    assert manager.get_func(main.GRIMOIRE_TOOL_NAME) is None
+
+
+def test_grimoire_tool_fresh_mount_respects_inactivated_llm_tools(monkeypatch):
+    class FakeSP:
+        def __init__(self, data):
+            self.data = data
+
+        def get(self, key, default=None, scope=None, scope_id=None):
+            return self.data.get((scope, scope_id, key), default)
+
+    plugin = make_plugin((None, "unused"))
+    plugin.enable_llm_tool = True
+    plugin.enable_grimoire = True
+
+    # 1. Legacy global inactivated_llm_tools disables freshly mounted tool.
+    monkeypatch.setattr(
+        astrbot.core,
+        "sp",
+        FakeSP({("global", "global", "inactivated_llm_tools"): [main.GRIMOIRE_TOOL_NAME]}),
+    )
+    manager_legacy = FunctionToolManager()
+    plugin._sync_grimoire_llm_tool(manager_legacy)
+    tool_legacy = manager_legacy.get_func(main.GRIMOIRE_TOOL_NAME)
+    assert tool_legacy is not None
+    assert tool_legacy.active is False
+
+    # 2. Modern global_resource_settings explicit enabled=True overrides legacy list.
+    try:
+        from astrbot.core.resource_settings import SETTINGS_SCOPE, tool_ref
+    except ImportError:
+        SETTINGS_SCOPE = None
+        tool_ref = None
+
+    if SETTINGS_SCOPE and tool_ref is not None:
+        ref_key = tool_ref(tool_legacy).key
+        monkeypatch.setattr(
+            astrbot.core,
+            "sp",
+            FakeSP(
+                {
+                    (SETTINGS_SCOPE, "legacy", "inactivated_llm_tools"): [
+                        main.GRIMOIRE_TOOL_NAME
+                    ],
+                    (SETTINGS_SCOPE, "global", ref_key): {"enabled": True},
+                }
+            ),
+        )
+        manager_override = FunctionToolManager()
+        plugin._sync_grimoire_llm_tool(manager_override)
+        tool_override = manager_override.get_func(main.GRIMOIRE_TOOL_NAME)
+        assert tool_override is not None
+        assert tool_override.active is True
+
+        monkeypatch.setattr(
+            astrbot.core,
+            "sp",
+            FakeSP({(SETTINGS_SCOPE, "global", ref_key): {"enabled": False}}),
+        )
+        manager_scoped_off = FunctionToolManager()
+        plugin._sync_grimoire_llm_tool(manager_scoped_off)
+        tool_scoped_off = manager_scoped_off.get_func(main.GRIMOIRE_TOOL_NAME)
+        assert tool_scoped_off is not None
+        assert tool_scoped_off.active is False
+
+    # 3. Fallback to manager.inactivated_llm_tools when sp has no entry.
+    monkeypatch.setattr(astrbot.core, "sp", FakeSP({}))
+    manager_fallback = FunctionToolManager()
+    manager_fallback.inactivated_llm_tools = [main.GRIMOIRE_TOOL_NAME]
+    plugin._sync_grimoire_llm_tool(manager_fallback)
+    tool_fallback = manager_fallback.get_func(main.GRIMOIRE_TOOL_NAME)
+    assert tool_fallback is not None
+    assert tool_fallback.active is False
+
+
+def test_panel_settings_save_refreshes_grimoire_mount_and_image_size_schema(
+    tmp_path, monkeypatch
+):
+    manager = FunctionToolManager()
+    gen_tool = FunctionTool(
+        name="NAI_Generate_Image",
+        description="generate",
+        parameters={
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string", "description": "提示词"},
+                "style": {"type": "string", "description": "画风"},
+                "size_cn": {"type": "string", "description": "尺寸"},
+            },
+        },
+    )
+    manager.func_list.append(gen_tool)
+
+    plugin = object.__new__(NAIGenerateImagePlugin)
+    plugin._config_path = lambda: tmp_path / "settings.json"
+    cfg = plugin._read_plugin_config()
+    cfg.update(
+        call_mode="direct",
+        image_size="竖图",
+        enable_grimoire=False,
+        model="nai-diffusion-4-5-full",
+        openai_api_model="nai-diffusion-4-5-full",
+    )
+    cfg.save_config()
+    plugin._dashboard_config = cfg
+    plugin.call_mode = "direct"
+    plugin.image_size = "竖图"
+    plugin.model = "nai-diffusion-4-5-full"
+    plugin.openai_api_model = "nai-diffusion-4-5-full"
+    plugin.enable_llm_tool = True
+    plugin.enable_tool_style = True
+    plugin.enable_grimoire = False
+    plugin.enable_artist_slots = False
+    plugin.enable_character_blocks = False
+    plugin.openai_active_channel = "primary"
+    plugin.openai_primary_base_url = ""
+    plugin.openai_primary_key = ""
+    plugin.openai_backup_base_url = ""
+    plugin.openai_backup_key = ""
+    plugin._upstream_billing_task = None
+    plugin.enable_upstream_billing_sync = False
+    plugin.context = SimpleNamespace(get_llm_tool_manager=lambda: manager)
+
+    def save_changes(changes):
+        current = json.loads(asyncio.run(plugin._test_panel_settings()).body)
+        req = AsyncMock()
+        req.json.return_value = {"revision": current["revision"], "changes": changes}
+        monkeypatch.setattr(main, "web_request", req)
+        resp = asyncio.run(plugin._test_panel_settings_save())
+        assert resp.status_code == 200
+        return json.loads(resp.body)
+
+    # Enabling grimoire + updating image_size mounts tool and refreshes size_cn default.
+    save_changes({"enable_grimoire": True, "image_size": "横图"})
+    mounted = manager.get_func(main.GRIMOIRE_TOOL_NAME)
+    assert mounted is not None
+    assert "当前默认 横图" in gen_tool.parameters["properties"]["size_cn"]["description"]
+
+    # Admin disables grimoire tool; saving image_size alone refreshes schema without clobbering active=False.
+    object.__setattr__(mounted, "active", False)
+    save_changes({"image_size": "方图"})
+    assert "当前默认 方图" in gen_tool.parameters["properties"]["size_cn"]["description"]
+    assert manager.get_func(main.GRIMOIRE_TOOL_NAME) is mounted
+    assert mounted.active is False
+
+    # Disabling grimoire via panel unmounts the tool cleanly.
+    save_changes({"enable_grimoire": False})
+    assert manager.get_func(main.GRIMOIRE_TOOL_NAME) is None
