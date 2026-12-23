@@ -184,3 +184,12 @@ def test_panel_css_reserves_sufficient_bottom_clearance_for_sticky_action_dock()
     html_block = _extract_css_block(css, "html")
     assert "scroll-padding-bottom" in html_block
     assert "var(--action-dock-clearance)" in html_block
+
+
+def test_panel_css_locks_modal_scroll_on_html_not_body():
+    """Locking scroll on body breaks position:sticky descendants inside panels."""
+    css = (PANEL_DIR / "app.css").read_text(encoding="utf-8")
+    assert not re.search(r"body:has\([^)]*dialog\[open\]", css)
+    dialog_lock = _extract_css_block(css, "html:has(dialog[open])")
+    assert "overflow: hidden;" in dialog_lock
+    assert "overscroll-behavior: none;" in dialog_lock
