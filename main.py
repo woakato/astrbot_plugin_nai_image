@@ -1080,8 +1080,9 @@ def migrate_director_fallback_image_paths(
 
     Valid image files inside ``data_dir`` are copied non-destructively into
     ``<data_dir>/files/openai_director_fallback_images/`` with content-hash
-    deduplication. Traversal, outside-root, unsupported-extension, or missing
-    non-canonical entries are dropped so Dashboard config validation succeeds.
+    deduplication. Traversal, outside-root, unsupported-extension, missing, or
+    unmigratable (``OSError``) non-canonical entries are dropped so Dashboard
+    config validation succeeds.
 
     Args:
         config: Plugin configuration mapping, updated in place when changed.
@@ -1221,9 +1222,9 @@ def migrate_director_fallback_image_paths(
         except OSError as exc:
             logger.warning(
                 f"{LOG_TAG} [init] 迁移兜底参考图 {text} 到 "
-                f"{_OPENAI_DIRECTOR_FALLBACK_FILES_DIR} 失败: {exc}"
+                f"{_OPENAI_DIRECTOR_FALLBACK_FILES_DIR} 失败，已从配置中移除该旧路径"
+                f"以避免配置保存校验失败（原文件未删除，请在插件设置中重新上传）: {exc}"
             )
-            _append(text)
             continue
 
         _append(f"{_OPENAI_DIRECTOR_FALLBACK_FILES_PREFIX}{chosen_name}")

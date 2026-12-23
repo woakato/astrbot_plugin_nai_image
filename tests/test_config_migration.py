@@ -291,7 +291,7 @@ def test_migrate_director_fallback_paths_blocks_traversal_outside_root_and_non_i
     assert errors == []
 
 
-def test_migrate_director_fallback_paths_preserves_entry_on_copy_oserror(
+def test_migrate_director_fallback_paths_drops_entry_on_copy_oserror_and_passes_validator(
     monkeypatch, tmp_path
 ):
     data_dir = tmp_path / "plugin_data" / PLUGIN_NAME
@@ -302,8 +302,41 @@ def test_migrate_director_fallback_paths_preserves_entry_on_copy_oserror(
     def fail_copy(*_args, **_kwargs):
         raise OSError("disk full")
 
+    warnings: list[str] = []
     monkeypatch.setattr("main.shutil.copy2", fail_copy)
-    config = {"openai_director_fallback_images": ["director_fallback/ref.png"]}
+    monkeypatch.setattr("main.logger.warning", warnings.append)
+    validate_config = _import_astrbot_validate_config()
 
+    # Single legacy entry: copy failure drops the non-conforming path instead of keeping it.
+    config = {"openai_director_fallback_images": ["director_fallback/ref.png"]}
+    assert migrate_director_fallback_image_paths(config, data_dir) == []
+    assert config["openai_director_fallback_images"] == []
+    assert src.is_file()
+    assert any("director_fallback/ref.png" in msg and "disk full" in msg for msg in warnings)
+
+    errors, validated = validate_config(dict(config), SCHEMA, is_core=False)
+    assert errors == []
+    assert validated["openai_director_fallback_images"] == []
     assert migrate_director_fallback_image_paths(config, data_dir) is None
-    assert config["openai_director_fallback_images"] == ["director_fallback/ref.png"]
+
+    # Mixed entries: existing canonical paths are kept while failed legacy path is dropped.
+    mixed_config = {
+        "openai_director_fallback_images": [
+            "files/openai_director_fallback_images/existing.png",
+            "director_fallback/ref.png",
+        ]
+    }
+    assert migrate_director_fallback_image_paths(mixed_config, data_dir) == [
+        "files/openai_director_fallback_images/existing.png"
+    ]
+    assert mixed_config["openai_director_fallback_images"] == [
+        "files/openai_director_fallback_images/existing.png"
+    ]
+    mixed_errors, mixed_validated = validate_config(
+        dict(mixed_config), SCHEMA, is_core=False
+    )
+    assert mixed_errors == []
+    assert mixed_validated["openai_director_fallback_images"] == [
+        "files/openai_director_fallback_images/existing.png"
+    ]
+    assert migrate_director_fallback_image_paths(mixed_config, data_dir) is None
