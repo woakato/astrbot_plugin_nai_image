@@ -235,4 +235,16 @@ window.bindPanelSettings = function (getBridge, unwrap, onSaved) {
   discard.onclick = close;
   byId("settingsClose").onclick = requestClose;
   dialog.oncancel = event => { event.preventDefault(); requestClose(); };
+  dialog.addEventListener("click", event => {
+    if (event.target !== dialog) return;
+    const bounds = dialog.getBoundingClientRect();
+    if (
+      event.clientX < bounds.left ||
+      event.clientX > bounds.right ||
+      event.clientY < bounds.top ||
+      event.clientY > bounds.bottom
+    ) {
+      requestClose();
+    }
+  });
 };

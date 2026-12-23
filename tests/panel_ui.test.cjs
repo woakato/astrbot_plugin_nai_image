@@ -494,6 +494,7 @@ print(json.dumps(describe_settings(schema, {'image_gen_key':'private'}, '42')))
       const body = await page.evaluate(() => window.__panelTest.calls.find(c => c.endpoint.endsWith("/settings_save")).body);
       assert.deepEqual(body, { revision: "42", changes: { request_timeout: 90, steps: 29, save_image_history: false } });
       await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
       assert.equal(await dialog.isVisible(), false);
       assert.equal(await page.locator("#naiPrompt").inputValue(), "draft");
       assert.equal(await page.locator("#steps").inputValue(), "24");
@@ -503,6 +504,7 @@ print(json.dumps(describe_settings(schema, {'image_gen_key':'private'}, '42')))
       await page.locator("#settingsContinue").click();
       await page.locator("#settingsClose").click();
       await page.locator("#settingsDiscard").click();
+      await dialog.waitFor({ state: "hidden" });
       assert.equal(await dialog.isVisible(), false);
     });
   }
@@ -635,6 +637,7 @@ test("gallery supports pagination, originals and downloads without changing the 
       await page.locator("#galleryRefresh").click();
       await page.waitForFunction(() => document.querySelectorAll(".gallery-item").length === 1);
       await page.keyboard.press("Escape");
+      await page.locator("#galleryDialog").waitFor({ state: "hidden" });
       assert.equal(await page.locator("#galleryDialog").isVisible(), false);
       assert.equal(await page.locator("#naiPrompt").inputValue(), "keep this prompt");
       assert.equal(await page.locator("#galleryBtn").evaluate((button) => button === document.activeElement), true);
@@ -664,6 +667,7 @@ test("gallery supports search, applying prompt/parameters and deleting images", 
     await page.locator(".gallery-image-btn").first().click();
     await page.locator("#galleryViewer:not(.hidden)").waitFor();
     await page.locator("#galleryApplyPrompt").click();
+    await page.locator("#galleryDialog").waitFor({ state: "hidden" });
     assert.equal(await page.locator("#galleryDialog").isVisible(), false);
     assert.equal(await page.locator("#naiPrompt").inputValue(), "1girl, full gallery prompt 2");
     assert.equal(await page.locator("#model").inputValue(), "nai-diffusion-5-full");
@@ -680,6 +684,7 @@ test("empty gallery reports history state and retries failed loads", async () =>
     assert.equal(await page.locator("#galleryPrev").isDisabled(), true);
     assert.equal(await page.locator("#galleryNext").isDisabled(), true);
     await page.locator("#galleryClose").click();
+    await page.locator("#galleryDialog").waitFor({ state: "hidden" });
     assert.equal(await page.locator("#galleryDialog").isVisible(), false);
   });
 });
@@ -1102,6 +1107,7 @@ test("upgraded lightbox supports keyboard nav/Esc and result card sends image to
     await page.keyboard.press("ArrowLeft");
     assert.equal(await page.locator(".lightbox-counter").textContent(), "1 / 2");
     await page.keyboard.press("Escape");
+    await page.locator(".lightbox").waitFor({ state: "detached" });
     assert.equal(await page.locator(".lightbox").count(), 0);
 
     // One-click send generated image to OpenAI reference images
@@ -1160,6 +1166,7 @@ test("gallery source filter, companion badge, and use-as-reference work cleanly"
     assert.match(await page.locator("#galleryMetaList").textContent(), /来源: 陪伴生图/);
 
     await page.locator("#galleryUseAsRef").click();
+    await page.locator("#galleryDialog").waitFor({ state: "hidden" });
     assert.equal(await page.locator("#galleryDialog").isVisible(), false);
     assert.equal(await page.locator('[data-format="openai"]').evaluate((el) => el.classList.contains("active")), true);
     await page.locator("#refGrid .ref-item").first().waitFor();
@@ -1287,10 +1294,10 @@ test("panel keeps cyan selection indicators and distinguishes primary from secon
     });
 
     assert(!isSolidBlack(mainStyles.cardNumBox.bg), `Item #1 card-num-box must not be black: ${mainStyles.cardNumBox.bg}`);
-    assert.equal(mainStyles.cardNumber.color, "rgb(11, 110, 117)");
+    assert.equal(mainStyles.cardNumber.color, "rgb(8, 91, 97)");
     assert(!isSolidBlack(mainStyles.galleryEntry.bg), `Item #2 galleryBtn must not be black: ${mainStyles.galleryEntry.bg}`);
     assert(!isSolidBlack(mainStyles.compatTag.bg), `Item #6 compat-notice-tag must not be black: ${mainStyles.compatTag.bg}`);
-    assert.equal(mainStyles.compatTag.color, "rgb(11, 110, 117)");
+    assert.equal(mainStyles.compatTag.color, "rgb(8, 91, 97)");
     assert.equal(mainStyles.formatActive.border, "rgba(11, 110, 117, 0.32)");
     assert(mainStyles.formatActive.shadow.includes("rgb(20, 208, 208)"));
     assert.equal(mainStyles.channelActive.border, "rgba(11, 110, 117, 0.32)");
@@ -1324,9 +1331,9 @@ test("panel keeps cyan selection indicators and distinguishes primary from secon
       };
     });
     assert(!isSolidBlack(galleryStyles.filterActive.bg), `Item #3 active filter must not be black: ${galleryStyles.filterActive.bg}`);
-    assert.equal(galleryStyles.filterActive.color, "rgb(11, 110, 117)");
+    assert.equal(galleryStyles.filterActive.color, "rgb(8, 91, 97)");
     assert(!isSolidBlack(galleryStyles.sourceBadge.bg), `Item #4 source badge must not be black: ${galleryStyles.sourceBadge.bg}`);
-    assert.equal(galleryStyles.sourceBadge.color, "rgb(11, 110, 117)");
+    assert.equal(galleryStyles.sourceBadge.color, "rgb(8, 91, 97)");
     await page.locator("#galleryClose").click();
 
     // Lightbox close button (Item #5)
@@ -1460,5 +1467,287 @@ test("character rows follow model limit (V4.5=6, V5=22) without losing typed row
     }
     assert.equal(await page.locator("#charList .char-row").count(), 22);
     assert.equal(await page.locator("#charAdd").isDisabled(), true);
+  });
+});
+
+test("VQA polish: sticky header/dock/monitor, modal scroll-lock, select chevrons, zero-CLS gallery copy, WCAG contrast, concentric radii & ergonomics", async () => {
+  const result = spawnSync(process.env.PYTHON || "python", ["-c", `
+import json
+from panel_settings import describe_settings
+schema = json.load(open('_conf_schema.json', encoding='utf-8'))
+print(json.dumps(describe_settings(schema, {'image_gen_key':'private'}, '42')))
+`], { cwd: repoRoot, encoding: "utf8" });
+  const pluginSettings = JSON.parse(result.stdout);
+
+  // Desktop 1440x900 audit
+  await withPanel({
+    width: 1440,
+    galleryCount: 3,
+    gallerySources: ["companion", "panel", "companion"],
+    generateCount: 1,
+    pluginSettings,
+    wrapped: true,
+    configOverrides: {
+      call_mode: "direct",
+      openai_available: true,
+      openai_api_base_url: "https://api.starbridge.zone",
+      openai_api_model: "nai-diffusion-4-5-full",
+      openai_reference_mode: "director",
+    },
+    grimoireItems: [
+      {
+        title: "水手服",
+        volume: "第一卷",
+        category: "服装",
+        model_ver: "NAI4.5",
+        clean_tags: "serafuku, pleated skirt",
+      },
+    ],
+  }, async (page) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.waitForTimeout(100);
+
+    // #10: Manual switch direct -> openai syncs openai_reference_mode when !hasCachedRefMode
+    await page.locator('[data-format="openai"]').click();
+    assert.equal(await page.locator("#refMode").inputValue(), "director");
+
+    // #3: Main panel selects render SVG chevron background-image (not wiped by .acrylic-input)
+    const selectCheck = await page.evaluate(() => {
+      const selects = ["#sampler", "#size", "#noiseSchedule", "#model", "#count", "#refMode"];
+      return selects.map((sel) => {
+        const el = document.querySelector(sel);
+        const s = getComputedStyle(el);
+        return { sel, appearance: s.appearance, bgImg: s.backgroundImage };
+      });
+    });
+    for (const item of selectCheck) {
+      assert.equal(item.appearance, "none", `${item.sel} appearance`);
+      assert(item.bgImg.includes("data:image/svg+xml"), `${item.sel} missing chevron: ${item.bgImg}`);
+    }
+
+    // #2 & #4: Scrolling down keeps .result-card sticky in view AND .sticky-action-dock pinned across Card 03
+    await page.evaluate(() => window.scrollTo(0, 500));
+    await page.waitForTimeout(60);
+    const stickyMid = await page.evaluate(() => ({
+      scrollY: window.scrollY,
+      headerTop: document.querySelector(".app-header").getBoundingClientRect().top,
+      resultTop: document.querySelector(".result-card").getBoundingClientRect().top,
+      dockBottom: document.querySelector(".sticky-action-dock").getBoundingClientRect().bottom,
+    }));
+    assert(Math.abs(stickyMid.headerTop) <= 1, `Header drifted on scroll: ${JSON.stringify(stickyMid)}`);
+    assert(stickyMid.resultTop >= 80 && stickyMid.resultTop <= 150, `Desktop result-card not sticky: ${JSON.stringify(stickyMid)}`);
+    assert(stickyMid.dockBottom <= 900 && stickyMid.dockBottom >= 860, `Action dock detached mid-scroll: ${JSON.stringify(stickyMid)}`);
+
+    // #1: Opening #settingsDialog while scrolled must NOT vanish sticky header or action dock
+    await page.locator("#settingsBtn").click();
+    await page.locator("#settingsDialog[open]").waitFor();
+    await page.waitForTimeout(240);
+    const duringSettings = await page.evaluate(() => {
+      const dlg = document.querySelector("#settingsDialog");
+      const sw = document.querySelector(".setting-switch");
+      const sel = document.querySelector("#settingsDialog .select");
+      return {
+        headerTop: document.querySelector(".app-header").getBoundingClientRect().top,
+        dockBottom: document.querySelector(".sticky-action-dock").getBoundingClientRect().bottom,
+        dlgRadius: parseFloat(getComputedStyle(dlg).borderTopLeftRadius),
+        dlgTrans: getComputedStyle(dlg).transitionDuration,
+        swTrans: sw ? getComputedStyle(sw).transitionDuration : "",
+        selBgImg: sel ? getComputedStyle(sel).backgroundImage : "",
+      };
+    });
+    assert(Math.abs(duringSettings.headerTop) <= 1, `Header vanished on settingsDialog open: ${JSON.stringify(duringSettings)}`);
+    assert(duringSettings.dockBottom <= 900 && duringSettings.dockBottom >= 860, `Dock vanished on settingsDialog open: ${JSON.stringify(duringSettings)}`);
+    assert.equal(duringSettings.dlgRadius, 20);
+    assert(duringSettings.dlgTrans !== "0s", `Dialog missing animation: ${duringSettings.dlgTrans}`);
+    if (duringSettings.swTrans) assert(duringSettings.swTrans !== "0s", `Switch missing animation: ${duringSettings.swTrans}`);
+    if (duringSettings.selBgImg) assert(duringSettings.selBgImg.includes("data:image/svg+xml"), `Settings select missing chevron: ${duringSettings.selBgImg}`);
+
+    // #8: Clicking #settingsDialog backdrop closes it cleanly
+    await page.mouse.click(5, 5);
+    await page.locator("#settingsDialog").waitFor({ state: "hidden" });
+
+    // #6: Gallery copy button causes 0px vertical CLS on #galleryViewer & shows inline feedback
+    await page.locator("#galleryBtn").click();
+    await page.waitForFunction(() => document.querySelectorAll(".gallery-item").length === 3);
+    await page.waitForTimeout(250); // wait for 200ms dialog entrance animation to settle
+    await page.locator(".gallery-image-btn").first().click();
+    await page.locator("#galleryViewer:not(.hidden)").waitFor();
+    const viewerBefore = await page.evaluate(() => ({
+      viewerTop: document.querySelector("#galleryViewer").getBoundingClientRect().top,
+      promptTop: document.querySelector("#galleryPrompt").getBoundingClientRect().top,
+    }));
+    await page.locator("#galleryCopyPrompt").click();
+    await page.waitForFunction(() => document.querySelector("#galleryCopyPrompt").textContent.includes("已复制"));
+    const viewerAfter = await page.evaluate(() => ({
+      viewerTop: document.querySelector("#galleryViewer").getBoundingClientRect().top,
+      promptTop: document.querySelector("#galleryPrompt").getBoundingClientRect().top,
+      statusHidden: document.querySelector("#galleryStatus").classList.contains("hidden"),
+    }));
+    assert.equal(viewerAfter.statusHidden, true);
+    assert(Math.abs(viewerAfter.viewerTop - viewerBefore.viewerTop) < 0.5, `Gallery copy shifted viewer vertically: ${JSON.stringify({ viewerBefore, viewerAfter })}`);
+    assert(Math.abs(viewerAfter.promptTop - viewerBefore.promptTop) < 0.5, `Gallery copy wrapped prompt header: ${JSON.stringify({ viewerBefore, viewerAfter })}`);
+    await page.locator("#galleryClose").click();
+    await page.locator("#galleryDialog").waitFor({ state: "hidden" });
+
+    // #7: Real effective-BG WCAG AA (>= 4.5:1) contrast checks on badges, cost warning, brackets, pulse dot
+    await page.locator('[data-format="direct"]').click();
+    await page.locator("#size").selectOption("2K竖图");
+    await page.locator("#steps").fill("36");
+    await page.locator("#steps").dispatchEvent("input");
+    const wcagAudit = await page.evaluate(() => {
+      const parseRgba = (c) => {
+        const m = String(c || "").match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+        return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])] : [0, 0, 0, 0];
+      };
+      const effectiveBg = (el) => {
+        const layers = [];
+        let cur = el;
+        while (cur && cur.nodeType === 1) {
+          const rgba = parseRgba(getComputedStyle(cur).backgroundColor);
+          if (rgba[3] > 0) layers.push(rgba);
+          cur = cur.parentElement;
+        }
+        let rgb = [236, 236, 230];
+        for (let i = layers.length - 1; i >= 0; i--) {
+          const [r, g, b, a] = layers[i];
+          rgb = [
+            Math.round(r * a + rgb[0] * (1 - a)),
+            Math.round(g * a + rgb[1] * (1 - a)),
+            Math.round(b * a + rgb[2] * (1 - a)),
+          ];
+        }
+        return rgb;
+      };
+      const lum = ([r, g, b]) => {
+        const lin = [r, g, b].map((c) => {
+          const v = c / 255;
+          return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+      };
+      const cr = (fg, bg) => {
+        const l1 = lum(fg), l2 = lum(bg);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      };
+      const checkText = (sel) => {
+        const el = document.querySelector(sel);
+        if (!el) return null;
+        return cr(parseRgba(getComputedStyle(el).color).slice(0, 3), effectiveBg(el));
+      };
+      const pulse = document.querySelector(".pulse-indicator");
+      const pulseCr = cr(parseRgba(getComputedStyle(pulse).backgroundColor).slice(0, 3), effectiveBg(pulse.parentElement));
+      return {
+        badgeSuccess: checkText(".badge-success"),
+        badgeInfo: checkText(".badge-info"),
+        costHigh: checkText(".cost-badge.cost-badge-high"),
+        labelBracket: checkText(".label-bracket"),
+        pulseDot: pulseCr,
+      };
+    });
+    for (const [k, v] of Object.entries(wcagAudit)) {
+      if (v !== null) assert(v >= 4.5, `WCAG AA contrast failed for ${k}: ${v.toFixed(2)}:1`);
+    }
+
+    // #10: Hover secondary button must NOT blast signal yellow; hover card/input must NOT erase border to white
+    await page.locator("#resetBtn").hover();
+    await page.waitForTimeout(260);
+    const resetHoverBg = await page.locator("#resetBtn").evaluate((el) => getComputedStyle(el).backgroundColor);
+    assert(!/rgb\(255,\s*245,\s*0\)/.test(resetHoverBg), `Secondary hover still blasts yellow: ${resetHoverBg}`);
+    await page.locator("#naiPrompt").hover();
+    await page.waitForTimeout(180);
+    const inputHoverBorder = await page.locator("#naiPrompt").evaluate((el) => getComputedStyle(el).borderColor);
+    assert(!/rgba?\(255,\s*255,\s*255/.test(inputHoverBorder), `Input hover erases border to white: ${inputHoverBorder}`);
+
+    // #10: Lightbox image border is subtle translucent white, NOT harsh yellow
+    await generate(page);
+    await page.locator(".result-item img").first().click();
+    await page.locator(".lightbox img").waitFor();
+    const lbImgBorder = await page.locator(".lightbox img").evaluate((el) => getComputedStyle(el).borderColor);
+    assert(!/rgb\(255,\s*245,\s*0\)/.test(lbImgBorder), `Lightbox img border still harsh yellow: ${lbImgBorder}`);
+    await page.keyboard.press("Escape");
+    await page.locator(".lightbox").waitFor({ state: "detached" });
+
+    // #9: Concentric radii & #5 localized refresh label
+    await page.locator('[data-format="openai"]').click();
+    await page.locator("#grimQuery").fill("水手服");
+    await page.locator("#btnGrimSearch").click();
+    await page.locator(".grimoire-item").first().waitFor();
+    await page.locator("#promptUcDrawer summary").click();
+    const checks = await page.evaluate(() => {
+      const r = (sel) => parseFloat(getComputedStyle(document.querySelector(sel)).borderTopLeftRadius);
+      return {
+        logoOuter: r(".header-logo-box"),
+        logoInner: r(".logo-rhombus"),
+        cardOuter: r(".tactical-card"),
+        inputInner: r("#naiPrompt"),
+        dockOuter: r(".sticky-action-dock"),
+        dockBtn: r("#generateBtn"),
+        grimOuter: r(".grimoire-item"),
+        grimBtn: r(".grimoire-item-head button"),
+        ucOuter: r(".uc-quick-drawer"),
+        ucInner: r("#quickNegative"),
+        refZone: r(".ref-drop-zone"),
+        refFile: r("#refFile"),
+        refreshText: document.querySelector("#usageRefreshBtn").textContent.trim(),
+      };
+    });
+    assert(checks.logoInner < checks.logoOuter && checks.logoInner === 6, JSON.stringify(checks));
+    assert(checks.cardOuter === 20 && checks.inputInner <= 12, JSON.stringify(checks));
+    assert(checks.dockOuter === 18 && checks.dockBtn === 10, JSON.stringify(checks));
+    assert(checks.grimBtn < checks.grimOuter, JSON.stringify(checks));
+    assert(checks.ucInner < checks.ucOuter, JSON.stringify(checks));
+    assert(checks.refFile < checks.refZone, JSON.stringify(checks));
+    assert(checks.refreshText.includes("刷新"), `Expected localized refresh label, got ${checks.refreshText}`);
+  });
+
+  // Mobile 390x844 audit
+  await withPanel({
+    width: 390,
+    galleryCount: 2,
+    generateCount: 1,
+    pluginSettings,
+    wrapped: true,
+  }, async (page) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(100);
+
+    // #5: Mobile Card 05 title not crushed into narrow vertical sliver
+    const usageTitleBox = await page.locator(".usage-card-header .card-title-group").boundingBox();
+    assert(usageTitleBox.width >= 200, `Mobile Card 05 title crushed: ${JSON.stringify(usageTitleBox)}`);
+
+    // #1: Mobile scroll + open settingsDialog keeps header at top=0 & dock locked at viewport bottom
+    await page.evaluate(() => window.scrollTo(0, 600));
+    await page.waitForTimeout(60);
+    await page.locator("#settingsBtn").click();
+    await page.locator("#settingsDialog[open]").waitFor();
+    await page.waitForTimeout(240);
+    const mobileModal = await page.evaluate(() => ({
+      headerTop: document.querySelector(".app-header").getBoundingClientRect().top,
+      dockBottom: document.querySelector(".sticky-action-dock").getBoundingClientRect().bottom,
+    }));
+    assert(Math.abs(mobileModal.headerTop) <= 1, `Mobile header vanished on modal open: ${JSON.stringify(mobileModal)}`);
+    assert(mobileModal.dockBottom <= 844 && mobileModal.dockBottom >= 820, `Mobile dock vanished on modal open: ${JSON.stringify(mobileModal)}`);
+    await page.keyboard.press("Escape");
+    await page.locator("#settingsDialog").waitFor({ state: "hidden" });
+
+    // #6: Mobile gallery viewer heading gets full width with ellipsis (no mid-extension .p/ng wrap)
+    await page.locator("#galleryBtn").click();
+    await page.waitForFunction(() => document.querySelectorAll(".gallery-item").length === 2);
+    await page.waitForTimeout(240);
+    await page.locator(".gallery-image-btn").first().click();
+    await page.locator("#galleryViewer:not(.hidden)").waitFor();
+    const mobileGalleryHeading = await page.evaluate(() => ({
+      headingWidth: document.querySelector("#galleryDialog .gallery-heading").getBoundingClientRect().width,
+      hintWhiteSpace: getComputedStyle(document.querySelector("#galleryHint")).whiteSpace,
+    }));
+    assert(mobileGalleryHeading.headingWidth >= 280, `Mobile gallery heading squeezed: ${JSON.stringify(mobileGalleryHeading)}`);
+    assert.equal(mobileGalleryHeading.hintWhiteSpace, "nowrap");
+    await page.locator("#galleryClose").click();
+    await page.locator("#galleryDialog").waitFor({ state: "hidden" });
+
+    // #10: Mobile result actions stay visible without hover (opacity === 1)
+    await generate(page);
+    const actionOpacity = await page.locator(".result-item-actions").first().evaluate((el) => getComputedStyle(el).opacity);
+    assert.equal(actionOpacity, "1");
   });
 });
