@@ -162,6 +162,8 @@
   let closingLightbox = null;
   let galleryCopyTimer = null;
   let galleryCopyDefaultHtml = "";
+  let galleryCleanupTimer = null;
+  let galleryCleanupListener = null;
   // 点数用量统计：当前窗口天数与后端快照
   let usageDays = 7;
   let usageData = null;
@@ -2997,8 +2999,51 @@
       loadUsageStats();
     });
     for (const key of rangeKeys) bindParameterRange(els[key], $(key + "Range"));
+    function cancelGalleryDomCleanup() {
+      if (galleryCleanupTimer !== null) {
+        clearTimeout(galleryCleanupTimer);
+        galleryCleanupTimer = null;
+      }
+      if (galleryCleanupListener) {
+        els.galleryDialog.removeEventListener("transitionend", galleryCleanupListener);
+        galleryCleanupListener = null;
+      }
+    }
+    function clearGalleryDom() {
+      resetGalleryCopyFeedback();
+      els.galleryGrid.classList.remove("is-loading");
+      syncGallerySourceFilterUI(false);
+      els.galleryImageInfo.textContent = "";
+      els.galleryOriginal.removeAttribute("src");
+      els.galleryDownload.removeAttribute("href");
+      renderGalleryMetadata(null);
+      els.galleryGrid.replaceChildren();
+    }
+    function scheduleGalleryDomCleanup() {
+      cancelGalleryDomCleanup();
+      const reducedMotion = Boolean(
+        window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      );
+      if (reducedMotion) {
+        if (!els.galleryDialog.open) clearGalleryDom();
+        return;
+      }
+      const finish = () => {
+        cancelGalleryDomCleanup();
+        if (!els.galleryDialog.open) clearGalleryDom();
+      };
+      galleryCleanupListener = (event) => {
+        if (event.target === els.galleryDialog && event.propertyName === "opacity") finish();
+      };
+      els.galleryDialog.addEventListener("transitionend", galleryCleanupListener);
+      galleryCleanupTimer = setTimeout(finish, 220);
+    }
     els.galleryBtn.addEventListener("click", () => {
-      if (!els.galleryDialog.open) els.galleryDialog.showModal();
+      cancelGalleryDomCleanup();
+      if (!els.galleryDialog.open) {
+        clearGalleryDom();
+        els.galleryDialog.showModal();
+      }
       loadGallery();
     });
     els.galleryClose.addEventListener("click", () => els.galleryDialog.close());
@@ -3119,18 +3164,11 @@
     });
     els.galleryDialog.addEventListener("close", () => {
       galleryRequest++;
-      resetGalleryCopyFeedback();
-      els.galleryGrid.classList.remove("is-loading");
       galleryItems = [];
       galleryPage = null;
       galleryIndex = -1;
       galleryCurrentImage = null;
-      syncGallerySourceFilterUI(false);
-      els.galleryImageInfo.textContent = "";
-      els.galleryOriginal.removeAttribute("src");
-      els.galleryDownload.removeAttribute("href");
-      renderGalleryMetadata(null);
-      els.galleryGrid.replaceChildren();
+      scheduleGalleryDomCleanup();
     });
     els.galleryDialog.addEventListener("click", (event) => {
       if (event.target !== els.galleryDialog) return;

@@ -217,3 +217,6 @@ def test_panel_css_keeps_desktop_sticky_result_track_and_select_chevrons():
     assert "background-color:" in acrylic_input
     assert not re.search(r"(?<![-\w])background\s*:", acrylic_input)
     assert "appearance: auto;" not in css
+
+    gallery_dialog = _extract_css_block(css, ".gallery-dialog")
+    assert "flex-direction: column;" in gallery_dialog

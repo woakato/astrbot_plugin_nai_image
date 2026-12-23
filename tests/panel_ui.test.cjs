@@ -1562,9 +1562,18 @@ print(json.dumps(describe_settings(schema, {'image_gen_key':'private'}, '42')))
     if (duringSettings.swTrans) assert(duringSettings.swTrans !== "0s", `Switch missing animation: ${duringSettings.swTrans}`);
     if (duringSettings.selBgImg) assert(duringSettings.selBgImg.includes("data:image/svg+xml"), `Settings select missing chevron: ${duringSettings.selBgImg}`);
 
-    // #8: Clicking #settingsDialog backdrop closes it cleanly
+    // #8: Clicking #settingsDialog backdrop closes it cleanly while preserving column flex & DOM mid-fade
     await page.mouse.click(5, 5);
+    await page.waitForTimeout(40);
+    const settingsMidFade = await page.evaluate(() => ({
+      flexDir: getComputedStyle(document.querySelector("#settingsDialog")).flexDirection,
+      fieldSections: document.querySelector("#settingsFields").childElementCount,
+    }));
+    assert.equal(settingsMidFade.flexDir, "column", `settingsDialog flipped flex-direction mid-fade: ${JSON.stringify(settingsMidFade)}`);
+    assert(settingsMidFade.fieldSections > 0, `settingsDialog cleared DOM prematurely mid-fade: ${JSON.stringify(settingsMidFade)}`);
     await page.locator("#settingsDialog").waitFor({ state: "hidden" });
+    await page.waitForTimeout(40);
+    assert.equal(await page.locator("#settingsFields").evaluate((el) => el.childElementCount), 0);
 
     // #6: Gallery copy button causes 0px vertical CLS on #galleryViewer & shows inline feedback
     await page.locator("#galleryBtn").click();
@@ -1587,7 +1596,16 @@ print(json.dumps(describe_settings(schema, {'image_gen_key':'private'}, '42')))
     assert(Math.abs(viewerAfter.viewerTop - viewerBefore.viewerTop) < 0.5, `Gallery copy shifted viewer vertically: ${JSON.stringify({ viewerBefore, viewerAfter })}`);
     assert(Math.abs(viewerAfter.promptTop - viewerBefore.promptTop) < 0.5, `Gallery copy wrapped prompt header: ${JSON.stringify({ viewerBefore, viewerAfter })}`);
     await page.locator("#galleryClose").click();
+    await page.waitForTimeout(40);
+    const galleryMidFade = await page.evaluate(() => ({
+      flexDir: getComputedStyle(document.querySelector("#galleryDialog")).flexDirection,
+      hasOriginalSrc: Boolean(document.querySelector("#galleryOriginal").getAttribute("src")),
+    }));
+    assert.equal(galleryMidFade.flexDir, "column", `galleryDialog flipped flex-direction mid-fade: ${JSON.stringify(galleryMidFade)}`);
+    assert.equal(galleryMidFade.hasOriginalSrc, true, `galleryDialog cleared image prematurely mid-fade: ${JSON.stringify(galleryMidFade)}`);
     await page.locator("#galleryDialog").waitFor({ state: "hidden" });
+    await page.waitForTimeout(40);
+    assert.equal(await page.locator("#galleryOriginal").evaluate((el) => el.hasAttribute("src")), false);
 
     // #7: Real effective-BG WCAG AA (>= 4.5:1) contrast checks on badges, cost warning, brackets, pulse dot
     await page.locator('[data-format="direct"]').click();
@@ -1715,6 +1733,14 @@ print(json.dumps(describe_settings(schema, {'image_gen_key':'private'}, '42')))
     const usageTitleBox = await page.locator(".usage-card-header .card-title-group").boundingBox();
     assert(usageTitleBox.width >= 200, `Mobile Card 05 title crushed: ${JSON.stringify(usageTitleBox)}`);
 
+    // #9: Mobile sticky dock concentric radius (14px outer, 6px pad -> exact 8px inner buttons)
+    const mobileDockRadii = await page.evaluate(() => ({
+      dock: parseFloat(getComputedStyle(document.querySelector(".sticky-action-dock")).borderTopLeftRadius),
+      gen: parseFloat(getComputedStyle(document.querySelector("#generateBtn")).borderTopLeftRadius),
+      reset: parseFloat(getComputedStyle(document.querySelector("#resetBtn")).borderTopLeftRadius),
+    }));
+    assert.deepEqual(mobileDockRadii, { dock: 14, gen: 8, reset: 8 });
+
     // #1: Mobile scroll + open settingsDialog keeps header at top=0 & dock locked at viewport bottom
     await page.evaluate(() => window.scrollTo(0, 600));
     await page.waitForTimeout(60);
@@ -1743,7 +1769,16 @@ print(json.dumps(describe_settings(schema, {'image_gen_key':'private'}, '42')))
     assert(mobileGalleryHeading.headingWidth >= 280, `Mobile gallery heading squeezed: ${JSON.stringify(mobileGalleryHeading)}`);
     assert.equal(mobileGalleryHeading.hintWhiteSpace, "nowrap");
     await page.locator("#galleryClose").click();
+    await page.waitForTimeout(40);
+    const galleryMidFade = await page.evaluate(() => ({
+      flexDir: getComputedStyle(document.querySelector("#galleryDialog")).flexDirection,
+      hasOriginalSrc: Boolean(document.querySelector("#galleryOriginal").getAttribute("src")),
+    }));
+    assert.equal(galleryMidFade.flexDir, "column", `galleryDialog flipped flex-direction mid-fade: ${JSON.stringify(galleryMidFade)}`);
+    assert.equal(galleryMidFade.hasOriginalSrc, true, `galleryDialog cleared image prematurely mid-fade: ${JSON.stringify(galleryMidFade)}`);
     await page.locator("#galleryDialog").waitFor({ state: "hidden" });
+    await page.waitForTimeout(40);
+    assert.equal(await page.locator("#galleryOriginal").evaluate((el) => el.hasAttribute("src")), false);
 
     // #10: Mobile result actions stay visible without hover (opacity === 1)
     await generate(page);

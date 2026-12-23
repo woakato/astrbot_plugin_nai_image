@@ -2066,6 +2066,7 @@ body::before {
 
 /* Gallery & Settings Modal Dialogs */
 .gallery-dialog {
+  flex-direction: column;
   width: min(1120px, calc(100vw - 32px));
   height: min(820px, calc(100dvh - 32px));
   max-width: none;
@@ -2082,7 +2083,6 @@ body::before {
 
 .gallery-dialog[open] {
   display: flex;
-  flex-direction: column;
 }
 
 .gallery-dialog::backdrop {
@@ -3440,7 +3440,7 @@ html:has(dialog[open]) {
     border-radius: 14px;
   }
   .action-bar { display: grid; grid-template-columns: 1.25fr 1fr 44px; gap: 6px; }
-  .action-bar .tactical-btn { min-width: 0; height: 46px; padding: 0 4px; gap: 4px; border-radius: 8px; }
+  .action-bar-container.sticky-action-dock .action-bar .tactical-btn { min-width: 0; height: 46px; padding: 0 4px; gap: 4px; border-radius: 8px; }
   .action-bar .btn-main-text { font-size: 14px; letter-spacing: 0; white-space: nowrap; }
   #resetBtn .btn-icon-symbol { font-size: 22px; }
 }
