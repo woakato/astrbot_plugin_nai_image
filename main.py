@@ -367,7 +367,11 @@ def _resolve_interrogate_max_tokens(
     mode = normalize_thinking_mode(thinking_mode)
     model_name = _provider_model_name(provider)
     cannot_disable = bool(model_name and _NON_DISABLEABLE_THINKING_MODEL_RE.search(model_name))
-    if mode == "off" and not cannot_disable:
+    if (
+        mode == "off"
+        and not cannot_disable
+        and _provider_supports_reasoning_effort(provider)
+    ):
         return base
     if not _is_thinking_capable_vision_provider(provider):
         return base
@@ -381,21 +385,136 @@ def _resolve_interrogate_max_tokens(
     return None
 
 
-def _callable_accepts_kwarg(func: Any, kwarg_name: str) -> bool:
-    """Return True when ``func`` accepts ``kwarg_name`` explicitly or via ``**kwargs``."""
+_UNSUPPORTED_REASONING_EFFORT_PROVIDER_TYPES = frozenset({
+    "anthropic_chat_completion",
+    "kimi_code",
+    "minimax_token_plan",
+    "xiaomi_token_plan",
+    "dify",
+    "coze",
+    "dashscope",
+    "bedrock",
+})
+_UNSUPPORTED_REASONING_EFFORT_CLASS_TOKENS = (
+    "anthropic",
+    "dify",
+    "coze",
+    "bedrock",
+    "kimicode",
+    "minimaxtokenplan",
+    "xiaomitokenplan",
+)
+_NON_RETRYABLE_ERROR_CLASS_TOKENS = (
+    "authentication",
+    "unauthorized",
+    "permission",
+    "forbidden",
+    "ratelimit",
+    "rate_limit",
+    "toomanyrequests",
+    "timeout",
+    "timedout",
+    "connection",
+    "connecterror",
+    "network",
+    "internalserver",
+    "serviceunavailable",
+    "badgateway",
+    "gatewaytimeout",
+    "notfound",
+    "paymentrequired",
+    "quota",
+)
+_NON_RETRYABLE_HTTP_STATUS_TEXT_RE = re.compile(
+    r"\b(?:http|status(?:\s*code)?|error\s*code)\s*[:=]?\s*(?:401|403|404|408|429|5\d\d)\b",
+    re.IGNORECASE,
+)
+_NON_RETRYABLE_MESSAGE_RE = re.compile(
+    r"(?:unauthorized|invalid\s+api\s+key|incorrect\s+api\s+key|permission\s+denied|"
+    r"rate\s*limit|too\s+many\s+requests|timed?\s*out|"
+    r"connection\s+(?:refused|reset|aborted|error))",
+    re.IGNORECASE,
+)
+_REASONING_EFFORT_PARAM_NAMES = frozenset({
+    "reasoning_effort",
+    "reasoning",
+    "reasoning.effort",
+    "thinking",
+    "thinking_config",
+    "thinking_budget",
+    "thinking_level",
+})
+_REASONING_EFFORT_ERROR_TARGET_RE = re.compile(
+    r"(?:reasoning[\s_.-]?effort|reasoning\.effort|"
+    r"thinking[\s_.-]?(?:level|budget|config|mode)|thinkingconfig)",
+    re.IGNORECASE,
+)
+_UNSUPPORTED_PARAM_REASON_RE = re.compile(
+    r"(?:unsupported|not\s+supported|does\s+not\s+support|unknown|unrecognized|"
+    r"unexpected|invalid|not\s+a\s+valid|extra\s+inputs?\s+are\s+not\s+permitted|"
+    r"extra_forbidden|not\s+permitted|not\s+allowed|disallowed|cannot\s+be\s+set|"
+    r"unimplemented|only\s+works\s+in\s+thinking\s+mode|"
+    r"不支持|未知参数|无效参数|非法参数|不允许|未识别)",
+    re.IGNORECASE,
+)
+
+
+def _callable_kwarg_support(func: Any, kwarg_name: str) -> str:
+    """Classify how ``func`` accepts ``kwarg_name``: ``explicit``, ``var_keyword``, or ``none``."""
     try:
         sig = inspect.signature(func)
     except (TypeError, ValueError):
-        return True
+        return "var_keyword"
+    has_var_keyword = False
     for param in sig.parameters.values():
-        if param.kind == inspect.Parameter.VAR_KEYWORD:
-            return True
         if param.name == kwarg_name and param.kind in (
             inspect.Parameter.POSITIONAL_OR_KEYWORD,
             inspect.Parameter.KEYWORD_ONLY,
         ):
+            return "explicit"
+        if param.kind == inspect.Parameter.VAR_KEYWORD:
+            has_var_keyword = True
+    return "var_keyword" if has_var_keyword else "none"
+
+
+def _callable_accepts_kwarg(func: Any, kwarg_name: str) -> bool:
+    """Return True when ``func`` accepts ``kwarg_name`` explicitly or via ``**kwargs``."""
+    return _callable_kwarg_support(func, kwarg_name) != "none"
+
+
+def _provider_supports_reasoning_effort(provider: Any) -> bool:
+    """Return False when *provider* is statically known not to support ``reasoning_effort``."""
+    if provider is None:
+        return True
+    explicit = getattr(provider, "supports_reasoning_effort", None)
+    if isinstance(explicit, bool):
+        return explicit
+
+    text_chat = getattr(provider, "text_chat", None)
+    if callable(text_chat):
+        support = _callable_kwarg_support(text_chat, "reasoning_effort")
+        if support == "none":
+            return False
+        if support == "explicit":
             return True
-    return False
+
+    cfg = _provider_config_dict(provider)
+    prov_type = str(cfg.get("type") or cfg.get("provider_type") or "").strip().lower()
+    if not prov_type:
+        meta_fn = getattr(provider, "meta", None)
+        if callable(meta_fn):
+            try:
+                meta = meta_fn()
+                prov_type = str(getattr(meta, "type", "") or "").strip().lower()
+            except Exception:
+                prov_type = ""
+    if prov_type in _UNSUPPORTED_REASONING_EFFORT_PROVIDER_TYPES:
+        return False
+
+    cls_name = type(provider).__name__.lower()
+    if any(tok in cls_name for tok in _UNSUPPORTED_REASONING_EFFORT_CLASS_TOKENS):
+        return False
+    return True
 
 
 def _is_unexpected_kwarg_type_error(exc: TypeError, kwarg_name: str) -> bool:
@@ -407,32 +526,180 @@ def _is_unexpected_kwarg_type_error(exc: TypeError, kwarg_name: str) -> bool:
     )
 
 
+def _iter_exception_chain(exc: BaseException, max_depth: int = 4) -> list[BaseException]:
+    chain: list[BaseException] = []
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and len(chain) < max_depth and id(cur) not in seen:
+        seen.add(id(cur))
+        chain.append(cur)
+        cur = cur.__cause__ or cur.__context__
+    return chain
+
+
+def _extract_http_status_code(exc: BaseException) -> int | None:
+    for err in _iter_exception_chain(exc):
+        for attr in ("status_code", "status", "http_status", "code"):
+            val = getattr(err, attr, None)
+            if isinstance(val, int) and not isinstance(val, bool) and 100 <= val <= 599:
+                return val
+        response = getattr(err, "response", None)
+        if response is not None:
+            for attr in ("status_code", "status"):
+                resp_status = getattr(response, attr, None)
+                if (
+                    isinstance(resp_status, int)
+                    and not isinstance(resp_status, bool)
+                    and 100 <= resp_status <= 599
+                ):
+                    return resp_status
+        body = getattr(err, "body", None)
+        if isinstance(body, Mapping):
+            for key in ("status_code", "status", "code"):
+                val = body.get(key)
+                if isinstance(val, int) and not isinstance(val, bool) and 100 <= val <= 599:
+                    return val
+            err_obj = body.get("error")
+            if isinstance(err_obj, Mapping):
+                for key in ("status_code", "status", "code"):
+                    val = err_obj.get(key)
+                    if (
+                        isinstance(val, int)
+                        and not isinstance(val, bool)
+                        and 100 <= val <= 599
+                    ):
+                        return val
+    return None
+
+
+def _extract_error_param_names(exc: BaseException) -> set[str]:
+    names: set[str] = set()
+    for err in _iter_exception_chain(exc):
+        direct = getattr(err, "param", None)
+        if isinstance(direct, str) and direct.strip():
+            names.add(direct.strip().lower())
+        body = getattr(err, "body", None)
+        if isinstance(body, Mapping):
+            body_param = body.get("param")
+            if isinstance(body_param, str) and body_param.strip():
+                names.add(body_param.strip().lower())
+            err_obj = body.get("error")
+            if isinstance(err_obj, Mapping):
+                err_param = err_obj.get("param")
+                if isinstance(err_param, str) and err_param.strip():
+                    names.add(err_param.strip().lower())
+            detail = body.get("detail")
+            if isinstance(detail, Sequence) and not isinstance(detail, (str, bytes)):
+                for item in detail:
+                    if isinstance(item, Mapping):
+                        loc = item.get("loc")
+                        if isinstance(loc, Sequence) and not isinstance(loc, (str, bytes)):
+                            for part in loc:
+                                if isinstance(part, str) and part.strip():
+                                    names.add(part.strip().lower())
+    return names
+
+
+def _extract_error_text(exc: BaseException) -> str:
+    parts: list[str] = []
+    for err in _iter_exception_chain(exc):
+        text = str(err)
+        if text:
+            parts.append(text)
+        msg = getattr(err, "message", None)
+        if isinstance(msg, str) and msg:
+            parts.append(msg)
+        body = getattr(err, "body", None)
+        if body is not None:
+            try:
+                parts.append(body if isinstance(body, str) else json.dumps(body, ensure_ascii=False))
+            except Exception:
+                parts.append(str(body))
+        response = getattr(err, "response", None)
+        if response is not None:
+            resp_text = getattr(response, "text", None)
+            if isinstance(resp_text, str) and resp_text:
+                parts.append(resp_text)
+    return " ".join(parts)
+
+
+def _is_unsupported_reasoning_effort_error(exc: BaseException) -> bool:
+    """Return True only when *exc* clearly signals unsupported ``reasoning_effort``.
+
+    Never matches auth (401/403), rate-limit (429), timeout, network, 5xx, or
+    unrelated 400 validation failures.
+    """
+    if isinstance(exc, TypeError):
+        return _is_unexpected_kwarg_type_error(exc, "reasoning_effort")
+
+    for err in _iter_exception_chain(exc):
+        if isinstance(err, (TimeoutError, asyncio.TimeoutError, ConnectionError, OSError)):
+            return False
+        for cls in type(err).__mro__:
+            cls_name = cls.__name__.lower()
+            if any(tok in cls_name for tok in _NON_RETRYABLE_ERROR_CLASS_TOKENS):
+                return False
+
+    status_code = _extract_http_status_code(exc)
+    if status_code is not None and status_code not in (400, 422):
+        return False
+
+    combined = _extract_error_text(exc)
+    if _NON_RETRYABLE_HTTP_STATUS_TEXT_RE.search(combined) or _NON_RETRYABLE_MESSAGE_RE.search(
+        combined
+    ):
+        return False
+
+    if _extract_error_param_names(exc) & _REASONING_EFFORT_PARAM_NAMES:
+        return True
+
+    return bool(
+        _REASONING_EFFORT_ERROR_TARGET_RE.search(combined)
+        and _UNSUPPORTED_PARAM_REASON_RE.search(combined)
+    )
+
+
 async def _call_with_low_reasoning_effort(
     func: Any,
     /,
     *,
     thinking_mode: str = DEFAULT_THINKING_MODE,
+    provider: Any = None,
     **kwargs: Any,
 ) -> Any:
     """Invoke an AstrBot LLM provider/helper honoring opt-in ``thinking_mode``.
 
     Under default ``thinking_mode='inherit'`` this is a pure no-op passthrough
     that respects the user's AstrBot Provider thinking configuration untouched.
-    When the user explicitly opts into ``low`` or ``off``, forwards
-    ``reasoning_effort`` when supported, with automatic fallback if a legacy
-    ``**kwargs`` wrapper raises an unexpected-kwarg ``TypeError``.
+    When the user explicitly opts into ``low`` or ``off``, gates by provider
+    capability and forwards ``reasoning_effort`` when supported, with a single
+    safe fallback retry without ``reasoning_effort`` if the provider or upstream
+    explicitly rejects the parameter as unsupported.
     """
     mode = normalize_thinking_mode(thinking_mode)
     if mode == "inherit" or "reasoning_effort" in kwargs:
         return await func(**kwargs)
+
+    resolved_provider = provider
+    if resolved_provider is None:
+        bound_self = getattr(func, "__self__", None)
+        if bound_self is not None and callable(getattr(bound_self, "text_chat", None)):
+            resolved_provider = bound_self
+    if not _provider_supports_reasoning_effort(resolved_provider):
+        return await func(**kwargs)
     if not _callable_accepts_kwarg(func, "reasoning_effort"):
         return await func(**kwargs)
+
     effort = "none" if mode == "off" else _INTERNAL_REASONING_EFFORT
     try:
         return await func(**kwargs, reasoning_effort=effort)
-    except TypeError as exc:
-        if not _is_unexpected_kwarg_type_error(exc, "reasoning_effort"):
+    except Exception as exc:
+        if not _is_unsupported_reasoning_effort_error(exc):
             raise
+        logger.warning(
+            f"{LOG_TAG} [llm] 上游或 Provider 不支持 reasoning_effort={effort!r}，"
+            f"已回退为默认参数重试: {exc!r}"
+        )
         return await func(**kwargs)
 
 # 画风槽位表结构版本。v2 起改为「内置画风预设」形式，旧默认会被自动升级。
@@ -5861,9 +6128,22 @@ class NAIGenerateImagePlugin(Star):
         try:
             llm_generate = getattr(self.context, "llm_generate", None)
             if llm_generate is not None:
+                target_prov = None
+                get_prov = getattr(self.context, "get_provider_by_id", None)
+                if callable(get_prov):
+                    try:
+                        maybe_prov = get_prov(provider_id)
+                        if inspect.isawaitable(maybe_prov):
+                            if hasattr(maybe_prov, "close"):
+                                maybe_prov.close()
+                        else:
+                            target_prov = maybe_prov
+                    except Exception:
+                        target_prov = None
                 response = await _call_with_low_reasoning_effort(
                     llm_generate,
                     thinking_mode=thinking_mode,
+                    provider=target_prov,
                     chat_provider_id=provider_id,
                     prompt=llm_input_prompt,
                     # TRANSLATE_SYSTEM_PROMPT 已内含可选的共享规范文本；
@@ -5891,6 +6171,7 @@ class NAIGenerateImagePlugin(Star):
                     response = await _call_with_low_reasoning_effort(
                         prov.text_chat,
                         thinking_mode=thinking_mode,
+                        provider=prov,
                         prompt=llm_input_prompt,
                         system_prompt=TRANSLATE_SYSTEM_PROMPT,
                         temperature=0.4,
@@ -5900,6 +6181,7 @@ class NAIGenerateImagePlugin(Star):
                     response = await _call_with_low_reasoning_effort(
                         prov.text_chat,
                         thinking_mode=thinking_mode,
+                        provider=prov,
                         prompt=llm_input_prompt,
                     )
             except Exception as e:
@@ -7788,6 +8070,7 @@ class NAIGenerateImagePlugin(Star):
                 _call_with_low_reasoning_effort(
                     provider.text_chat,
                     thinking_mode=thinking_mode,
+                    provider=provider,
                     **interrogate_kwargs,
                 ),
                 timeout=120,

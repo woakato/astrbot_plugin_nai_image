@@ -9,6 +9,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import pytest
+
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
@@ -202,3 +204,269 @@ def test_translate_prompt_inherits_thinking_by_default_and_passes_low_when_opted
     asyncio.run(plugin._translate_prompt("海边夕阳下的少女"))
     assert len(recorded) == 2
     assert recorded[1]["reasoning_effort"] == "low"
+
+
+class _FakeBadRequestError(Exception):
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int = 400,
+        param: str | None = None,
+        body: dict | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.param = param
+        self.body = body
+
+
+class _FakeAuthenticationError(Exception):
+    status_code = 401
+
+
+class _FakePermissionDeniedError(Exception):
+    status_code = 403
+
+
+class _FakeRateLimitError(Exception):
+    status_code = 429
+
+
+class _FakeInternalServerError(Exception):
+    status_code = 500
+
+
+class _FakeAPITimeoutError(Exception):
+    pass
+
+
+@pytest.mark.parametrize(
+    ("thinking_mode", "exc"),
+    [
+        (
+            "low",
+            _FakeBadRequestError(
+                "Unsupported parameter: 'reasoning_effort' is not supported with this model.",
+                status_code=400,
+            ),
+        ),
+        (
+            "off",
+            _FakeBadRequestError(
+                "Invalid value: 'none'. Supported values are: 'low', 'medium', 'high'.",
+                status_code=400,
+                param="reasoning_effort",
+            ),
+        ),
+        (
+            "low",
+            _FakeBadRequestError(
+                "Extra inputs are not permitted",
+                status_code=422,
+                body={
+                    "detail": [
+                        {
+                            "type": "extra_forbidden",
+                            "loc": ["body", "reasoning_effort"],
+                            "msg": "Extra inputs are not permitted",
+                        }
+                    ]
+                },
+            ),
+        ),
+        (
+            "off",
+            _FakeBadRequestError(
+                "400 INVALID_ARGUMENT: Budget 0 is invalid. This model only works in thinking mode.",
+                status_code=400,
+            ),
+        ),
+        (
+            "low",
+            ValueError("Unsupported parameter: reasoning_effort"),
+        ),
+    ],
+)
+def test_call_with_low_reasoning_effort_retries_once_on_non_type_error_rejection(
+    thinking_mode: str, exc: Exception
+) -> None:
+    calls: list[dict] = []
+
+    async def _kwargs_provider(**kwargs) -> str:
+        calls.append(dict(kwargs))
+        if "reasoning_effort" in kwargs:
+            raise exc
+        return "fallback_ok"
+
+    out = asyncio.run(
+        _call_with_low_reasoning_effort(
+            _kwargs_provider, thinking_mode=thinking_mode, prompt="hello"
+        )
+    )
+    assert out == "fallback_ok"
+    assert len(calls) == 2
+    assert calls[0]["reasoning_effort"] == ("none" if thinking_mode == "off" else "low")
+    assert "reasoning_effort" not in calls[1]
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        _FakeAuthenticationError("401 Unauthorized: invalid key (reasoning_effort)"),
+        _FakePermissionDeniedError("403 Forbidden: unsupported reasoning_effort"),
+        _FakeRateLimitError("429 Too Many Requests: reasoning_effort"),
+        _FakeInternalServerError("500 Internal Server Error: reasoning_effort"),
+        TimeoutError("request timed out"),
+        asyncio.TimeoutError(),
+        _FakeAPITimeoutError("Request timed out"),
+        ConnectionError("connection reset by peer"),
+        _FakeBadRequestError("Invalid image URL: failed to fetch image", status_code=400),
+        TypeError("unrelated internal bug"),
+    ],
+)
+def test_call_with_low_reasoning_effort_does_not_retry_non_param_errors(
+    exc: Exception,
+) -> None:
+    calls: list[dict] = []
+
+    async def _kwargs_provider(**kwargs) -> str:
+        calls.append(dict(kwargs))
+        raise exc
+
+    with pytest.raises(type(exc)):
+        asyncio.run(
+            _call_with_low_reasoning_effort(
+                _kwargs_provider, thinking_mode="low", prompt="hello"
+            )
+        )
+    assert len(calls) == 1
+    assert calls[0]["reasoning_effort"] == "low"
+
+
+def test_provider_capability_gating_skips_known_unsupported_adapters_and_protects_cap() -> None:
+    seen: list[dict] = []
+
+    class _FakeProviderAnthropic:
+        provider_config = {
+            "type": "anthropic_chat_completion",
+            "model": "claude-sonnet-4-6",
+            "anth_thinking_config": {"type": "adaptive"},
+        }
+
+        async def text_chat(self, **kwargs):
+            seen.append(dict(kwargs))
+            return SimpleNamespace(completion_text="1girl, library")
+
+    anth_prov = _FakeProviderAnthropic()
+    # Anthropic adapter lacks reasoning_effort support: thinking_mode='off' cannot disable
+    # thinking, so interrogate_max_tokens=700 must still be omitted.
+    assert _resolve_interrogate_max_tokens(anth_prov, 700, thinking_mode="off") is None
+
+    plugin = object.__new__(NAIGenerateImagePlugin)
+    plugin.interrogate_provider = "anth-prov"
+    plugin.translate_provider = ""
+    plugin.translate_mode = "关闭"
+    plugin.thinking_mode = "low"
+    plugin.interrogate_max_tokens = 700
+    plugin.context = SimpleNamespace(
+        get_provider_by_id=lambda _pid: anth_prov,
+        get_using_provider=lambda _umo: anth_prov,
+    )
+
+    out = asyncio.run(_collect(plugin.interrogate(_FakeInterrogateEvent())))
+    assert out == ["反推结果：\n1girl, library"]
+    assert len(seen) == 1
+    assert "reasoning_effort" not in seen[0]
+    assert "max_tokens" not in seen[0]
+
+    # Translate via context.llm_generate also gates using resolved provider capability.
+    gen_calls: list[dict] = []
+
+    async def _llm_generate(**kwargs):
+        gen_calls.append(dict(kwargs))
+        return SimpleNamespace(completion_text="1girl, cafe")
+
+    plugin.translate_mode = "开启"
+    plugin.enable_translate = True
+    plugin.translate_provider = "anth-prov"
+    plugin.thinking_mode = "off"
+    plugin.enable_grimoire = False
+    plugin.enable_outfit_cache = False
+    plugin.default_outfit = ""
+    plugin.outfit_cache_text = None
+    plugin.outfit_cache_expires_at = None
+    plugin.config = {"enable_grimoire": False}
+    plugin.context = SimpleNamespace(
+        llm_generate=_llm_generate,
+        get_provider_by_id=lambda _pid: anth_prov,
+        get_using_provider=lambda _umo=None: anth_prov,
+    )
+    plugin._grimoire_enabled = lambda: False
+
+    assert asyncio.run(plugin._translate_prompt("咖啡厅里的少女")) == "1girl, cafe"
+    assert len(gen_calls) == 1
+    assert "reasoning_effort" not in gen_calls[0]
+
+
+def test_interrogate_and_translate_fallback_on_upstream_400_reasoning_effort_rejection() -> None:
+    interrogate_calls: list[dict] = []
+
+    class _OpenAICompatKwargsProvider:
+        model = "gpt-4o-mini"
+        provider_config = {"type": "openai_chat_completion", "model": "gpt-4o-mini"}
+
+        async def text_chat(self, **kwargs):
+            interrogate_calls.append(dict(kwargs))
+            if "reasoning_effort" in kwargs:
+                raise _FakeBadRequestError(
+                    "Unsupported parameter: 'reasoning_effort' is not supported with this model.",
+                    status_code=400,
+                    param="reasoning_effort",
+                )
+            return SimpleNamespace(completion_text="1girl, blue eyes")
+
+    compat_prov = _OpenAICompatKwargsProvider()
+    plugin = object.__new__(NAIGenerateImagePlugin)
+    plugin.interrogate_provider = "compat-prov"
+    plugin.translate_provider = "compat-prov"
+    plugin.translate_mode = "开启"
+    plugin.enable_translate = True
+    plugin.thinking_mode = "low"
+    plugin.interrogate_max_tokens = 700
+    plugin.enable_grimoire = False
+    plugin.enable_outfit_cache = False
+    plugin.default_outfit = ""
+    plugin.outfit_cache_text = None
+    plugin.outfit_cache_expires_at = None
+    plugin.config = {"enable_grimoire": False}
+    plugin._grimoire_enabled = lambda: False
+
+    translate_calls: list[dict] = []
+
+    async def _llm_generate(**kwargs):
+        translate_calls.append(dict(kwargs))
+        if "reasoning_effort" in kwargs:
+            raise _FakeBadRequestError(
+                "Unrecognized request argument supplied: reasoning_effort",
+                status_code=400,
+            )
+        return SimpleNamespace(completion_text="1girl, moonlight")
+
+    plugin.context = SimpleNamespace(
+        llm_generate=_llm_generate,
+        get_provider_by_id=lambda _pid: compat_prov,
+        get_using_provider=lambda _umo=None: compat_prov,
+    )
+
+    out = asyncio.run(_collect(plugin.interrogate(_FakeInterrogateEvent())))
+    assert out == ["反推结果：\n1girl, blue eyes"]
+    assert len(interrogate_calls) == 2
+    assert interrogate_calls[0]["reasoning_effort"] == "low"
+    assert "reasoning_effort" not in interrogate_calls[1]
+
+    translated = asyncio.run(plugin._translate_prompt("月光下的少女"))
+    assert translated == "1girl, moonlight"
+    assert len(translate_calls) == 2
+    assert translate_calls[0]["reasoning_effort"] == "low"
+    assert "reasoning_effort" not in translate_calls[1]
