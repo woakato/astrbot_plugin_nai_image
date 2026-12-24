@@ -22,11 +22,21 @@ from astrbot.api import logger
 from astrbot.api.star import StarTools
 
 if __package__:
-    from .command_args import normalize_image_size, normalize_image_style
+    from .command_args import (
+        MAX_CHARACTERS_V4,
+        max_characters_for_model,
+        normalize_image_size,
+        normalize_image_style,
+    )
     from .prompt_processing import normalize_prompt
     from .starbridge import MODEL_ALIASES, validate_infill_mask_bytes
 else:
-    from command_args import normalize_image_size, normalize_image_style
+    from command_args import (
+        MAX_CHARACTERS_V4,
+        max_characters_for_model,
+        normalize_image_size,
+        normalize_image_style,
+    )
     from prompt_processing import normalize_prompt
     from starbridge import MODEL_ALIASES, validate_infill_mask_bytes
 
@@ -114,6 +124,12 @@ _NSFW_EXPLICIT_TAG_RE = re.compile(
     r"|sex"
     r"|nude(?!\s+(?:lipstick|makeup|nails?|polish|beige|tone|palette|colou?r|shoes?|heels?))"
     r")(?![a-z0-9_])",
+    re.IGNORECASE,
+)
+
+# 支持 NAI V4 / V4.5 / V5 多角色坐标（v4_prompt.caption.char_captions）的模型标识。
+_MULTI_CHAR_MODEL_RE = re.compile(
+    r"^(?:nai[-_]diffusion[-_][45](?:\b|[-_])|nai[-_]?(?:4|45|5)(?:\b|[-_])|v(?:4(?:\.5)?|5)$)",
     re.IGNORECASE,
 )
 
@@ -348,6 +364,22 @@ class NAIImageCompanionExtensionAPI:
         normalized = _normalize_model_name(model)
         return normalized.casefold().startswith("nai-diffusion-5-")
 
+    @staticmethod
+    def _model_supports_multi_char(model: Any) -> bool:
+        """判断指定模型是否支持 NAI V4/V4.5/V5 多角色坐标（排除 V3 等旧模型）。"""
+        text = _normalize_model_name(model)
+        if not text:
+            return False
+        return bool(_MULTI_CHAR_MODEL_RE.match(text))
+
+    @classmethod
+    def _max_multi_characters(cls, model: Any) -> int:
+        """按模型版本返回多角色坐标数量上限（V4/V4.5 最多 6 个，V5 最多 22 个）。"""
+        text = _normalize_model_name(model)
+        if not text:
+            return MAX_CHARACTERS_V4
+        return max_characters_for_model(text)
+
     def _supported_reference_modes(self, model: str | None = None) -> list[str]:
         """返回当前调用模式与生效模型支持的参考图模式列表。"""
         plugin = self._plugin
@@ -421,6 +453,7 @@ class NAIImageCompanionExtensionAPI:
             "v5_vibe_incompatible": bool(cap.get("v5_vibe_incompatible", False)),
             "supports_infill": bool(cap.get("supports_infill", False)),
             "supports_multi_char": bool(cap.get("supports_multi_char", False)),
+            "max_characters": int(cap.get("max_characters", 0)),
             "warnings": list(cap.get("warnings", ())),
             "base_url": plugin.base_url,
             "default_style": plugin.image_style,
@@ -458,6 +491,7 @@ class NAIImageCompanionExtensionAPI:
             "v5_vibe_incompatible": bool(cap.get("v5_vibe_incompatible", False)),
             "supports_infill": bool(cap.get("supports_infill", False)),
             "supports_multi_char": bool(cap.get("supports_multi_char", False)),
+            "max_characters": int(cap.get("max_characters", 0)),
             "warnings": list(cap.get("warnings", ())),
         }
 
@@ -483,6 +517,7 @@ class NAIImageCompanionExtensionAPI:
                 "v5_vibe_incompatible": False,
                 "supports_infill": False,
                 "supports_multi_char": False,
+                "max_characters": 0,
                 "warnings": [],
             }
         # 只做本地就绪检查，不探测上游：上游可达性探测每次约 1 秒以上，
@@ -492,13 +527,23 @@ class NAIImageCompanionExtensionAPI:
         credential_ok, credential_reason = self._credential_status()
         session_ok = plugin._session is not None and not plugin._session.closed
         nai_ready = credential_ok and session_ok
+        effective_model = self._active_model_name()
+        supports_multi_char = bool(
+            nai_ready
+            and call_mode == "openai"
+            and self._model_supports_multi_char(effective_model)
+        )
+        max_characters = (
+            self._max_multi_characters(effective_model)
+            if supports_multi_char
+            else 0
+        )
         if not credential_ok:
             reason = credential_reason
         elif not session_ok:
             reason = "no_session"
         else:
             reason = "ready"
-        effective_model = self._active_model_name()
         ref_mode = str(
             getattr(plugin, "openai_reference_mode", "vibe") or "vibe"
         ).strip().casefold()
@@ -531,7 +576,8 @@ class NAIImageCompanionExtensionAPI:
             "supported_reference_modes": supported_ref_modes,
             "v5_vibe_incompatible": v5_vibe_incompatible,
             "supports_infill": bool(nai_ready and call_mode == "openai"),
-            "supports_multi_char": bool(nai_ready and call_mode == "openai"),
+            "supports_multi_char": supports_multi_char,
+            "max_characters": max_characters,
             "warnings": warnings,
         }
 
@@ -909,7 +955,9 @@ class NAIImageCompanionExtensionAPI:
         )
 
         seed_override = self._coerce_seed(req.get("seed"))
-        characters_override = self._coerce_characters(req.get("characters"))
+        characters_override = self._coerce_characters(
+            req.get("characters"), model=actual_model
+        )
 
         curated_nsfw_warning = bool(
             is_curated_model(actual_model)
@@ -1028,7 +1076,13 @@ class NAIImageCompanionExtensionAPI:
                 if seed_override is not None:
                     openai_kwargs["seed"] = seed_override
                 if characters_override:
-                    openai_kwargs["characters"] = characters_override
+                    if self._model_supports_multi_char(actual_model):
+                        openai_kwargs["characters"] = characters_override
+                    else:
+                        logger.info(
+                            f"{_LOG_TAG} 当前模型不支持多角色坐标，已忽略本次 characters 参数 | "
+                            f"model={actual_model or 'unknown'}"
+                        )
                 if is_mask_edit:
                     openai_kwargs["mask_image_path"] = mask_path
                     if req.get("invert_mask_alpha") is True:
@@ -1575,32 +1629,70 @@ class NAIImageCompanionExtensionAPI:
             return None
         return seed if seed >= 0 else None
 
-    @staticmethod
-    def _coerce_characters(value: Any) -> list[tuple[str, float, float]]:
-        """解析陪伴请求中的多角色坐标列表（最多 6 个）。"""
+    @classmethod
+    def _coerce_characters(
+        cls,
+        value: Any,
+        *,
+        model: Any = None,
+        max_characters: int | None = None,
+    ) -> list[tuple[str, float, float]]:
+        """解析陪伴请求中的多角色坐标列表（V4/V4.5 最多 6 个、V5 最多 22 个，坐标钳位至 [0.0, 1.0]）。
+
+        严格拒绝 ``bool`` 及 ``NaN`` / ``Inf`` 等非有限数值，防止脏坐标穿透到
+        ``v4_prompt.caption.char_captions``。
+        """
         if not isinstance(value, (list, tuple)):
             return []
+        if max_characters is not None and not isinstance(max_characters, bool):
+            try:
+                parsed_limit = int(max_characters)
+            except (TypeError, ValueError):
+                parsed_limit = 0
+            limit = (
+                parsed_limit
+                if parsed_limit > 0
+                else cls._max_multi_characters(model)
+            )
+        else:
+            limit = cls._max_multi_characters(model)
         entries: list[tuple[str, float, float]] = []
         for item in value:
             prompt_text = ""
             x_val: Any = 0.5
             y_val: Any = 0.5
             if isinstance(item, dict):
-                prompt_text = str(item.get("prompt") or item.get("char_caption") or "").strip()
-                x_val = item.get("x", 0.5)
-                y_val = item.get("y", 0.5)
+                raw_prompt = item.get("prompt")
+                if not isinstance(raw_prompt, str) or not raw_prompt.strip():
+                    raw_prompt = item.get("char_caption")
+                if not isinstance(raw_prompt, str):
+                    continue
+                prompt_text = raw_prompt.strip()
+                x_val = 0.5 if item.get("x") is None else item.get("x")
+                y_val = 0.5 if item.get("y") is None else item.get("y")
             elif isinstance(item, (list, tuple)) and len(item) >= 3:
-                prompt_text = str(item[0] or "").strip()
-                x_val, y_val = item[1], item[2]
+                if not isinstance(item[0], str):
+                    continue
+                prompt_text = item[0].strip()
+                x_val = 0.5 if item[1] is None else item[1]
+                y_val = 0.5 if item[2] is None else item[2]
+            else:
+                continue
             if not prompt_text:
                 continue
+            if isinstance(x_val, bool) or isinstance(y_val, bool):
+                continue
             try:
-                fx = max(0.0, min(1.0, float(x_val)))
-                fy = max(0.0, min(1.0, float(y_val)))
+                raw_x = float(x_val)
+                raw_y = float(y_val)
             except (TypeError, ValueError):
                 continue
+            if not (math.isfinite(raw_x) and math.isfinite(raw_y)):
+                continue
+            fx = max(0.0, min(1.0, raw_x))
+            fy = max(0.0, min(1.0, raw_y))
             entries.append((prompt_text, fx, fy))
-            if len(entries) >= 6:
+            if len(entries) >= limit:
                 break
         return entries
 
