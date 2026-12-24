@@ -184,3 +184,39 @@ def test_panel_css_reserves_sufficient_bottom_clearance_for_sticky_action_dock()
     html_block = _extract_css_block(css, "html")
     assert "scroll-padding-bottom" in html_block
     assert "var(--action-dock-clearance)" in html_block
+
+
+def test_panel_css_locks_modal_scroll_on_html_not_body():
+    """Locking scroll on body or setting body overflow-x:hidden breaks position:sticky descendants."""
+    css = (PANEL_DIR / "app.css").read_text(encoding="utf-8")
+    assert not re.search(r"body:has\([^)]*dialog\[open\]", css)
+    dialog_lock = _extract_css_block(css, "html:has(dialog[open])")
+    assert "overflow: hidden;" in dialog_lock
+    assert "overscroll-behavior: none;" in dialog_lock
+
+    html_block = _extract_css_block(css, "html")
+    assert "scrollbar-gutter: stable;" in html_block
+
+    body_block = _extract_css_block(css, "body")
+    assert "overflow-x: clip;" in body_block
+    assert "overflow-x: hidden;" not in body_block
+
+
+def test_panel_css_keeps_desktop_sticky_result_track_and_select_chevrons():
+    """Desktop grid stretches result column for sticky monitor; acrylic-input preserves select chevrons."""
+    css = (PANEL_DIR / "app.css").read_text(encoding="utf-8")
+    desktop_grid = re.search(
+        r"@media\s*\(min-width:\s*1080px\)\s*\{[^}]*\.app-main\s*\{([^}]*)\}",
+        css,
+        re.DOTALL,
+    )
+    assert desktop_grid, "Expected desktop @media (min-width: 1080px) .app-main block"
+    assert "align-items: stretch;" in desktop_grid.group(1)
+
+    acrylic_input = _extract_css_block(css, ".acrylic-input")
+    assert "background-color:" in acrylic_input
+    assert not re.search(r"(?<![-\w])background\s*:", acrylic_input)
+    assert "appearance: auto;" not in css
+
+    gallery_dialog = _extract_css_block(css, ".gallery-dialog")
+    assert "flex-direction: column;" in gallery_dialog

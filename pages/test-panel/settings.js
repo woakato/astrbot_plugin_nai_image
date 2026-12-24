@@ -23,6 +23,7 @@ window.bindPanelSettings = function (getBridge, unwrap, onSaved) {
     interrogate_provider: "AstrBot 供应商 ID",
   };
   let snapshot, index = 0, loading = 0, saving = false;
+  let cleanupTimer = null, cleanupListener = null;
   const controls = new Map();
 
   function element(tag, className, text) {
@@ -166,6 +167,8 @@ window.bindPanelSettings = function (getBridge, unwrap, onSaved) {
   undo.onclick = () => render(snapshot, "已撤销修改");
   byId("settingsBtn").onclick = async () => {
     const request = ++loading;
+    cancelPendingCleanup();
+    clearDom();
     dialog.showModal();
     update("读取设置中…");
     try {
@@ -215,15 +218,50 @@ window.bindPanelSettings = function (getBridge, unwrap, onSaved) {
     }
   }
 
-  function close() {
-    loading++;
-    snapshot = null;
-    controls.clear();
+  function cancelPendingCleanup() {
+    if (cleanupTimer !== null) {
+      clearTimeout(cleanupTimer);
+      cleanupTimer = null;
+    }
+    if (cleanupListener) {
+      dialog.removeEventListener("transitionend", cleanupListener);
+      cleanupListener = null;
+    }
+  }
+
+  function clearDom() {
     fields.replaceChildren();
     nav.replaceChildren();
     category.replaceChildren();
     confirmDiscard(false);
+  }
+
+  function scheduleDomCleanup() {
+    cancelPendingCleanup();
+    const reducedMotion = Boolean(
+      window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    );
+    if (reducedMotion) {
+      if (!dialog.open) clearDom();
+      return;
+    }
+    const finish = () => {
+      cancelPendingCleanup();
+      if (!dialog.open) clearDom();
+    };
+    cleanupListener = event => {
+      if (event.target === dialog && event.propertyName === "opacity") finish();
+    };
+    dialog.addEventListener("transitionend", cleanupListener);
+    cleanupTimer = setTimeout(finish, 220);
+  }
+
+  function close() {
+    loading++;
+    snapshot = null;
+    controls.clear();
     dialog.close();
+    scheduleDomCleanup();
   }
   function requestClose() {
     if (saving) return;
@@ -235,4 +273,16 @@ window.bindPanelSettings = function (getBridge, unwrap, onSaved) {
   discard.onclick = close;
   byId("settingsClose").onclick = requestClose;
   dialog.oncancel = event => { event.preventDefault(); requestClose(); };
+  dialog.addEventListener("click", event => {
+    if (event.target !== dialog) return;
+    const bounds = dialog.getBoundingClientRect();
+    if (
+      event.clientX < bounds.left ||
+      event.clientX > bounds.right ||
+      event.clientY < bounds.top ||
+      event.clientY > bounds.bottom
+    ) {
+      requestClose();
+    }
+  });
 };

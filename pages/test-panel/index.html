@@ -530,40 +530,7 @@
           </div>
         </div>
 
-        <!-- 战术执行控制条（仅主按钮栏吸底常驻，不遮挡参数表单） -->
-        <div class="action-bar-container sticky-action-dock">
-          <div class="action-bar">
-            <button id="generateBtn" type="button" class="btn-primary btn-lg tactical-btn">
-              <div class="btn-icon-wrap">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="icon-sm">
-                  <polygon points="5 3 19 12 5 21 5 3"/>
-                </svg>
-              </div>
-              <div class="btn-text-wrap">
-                <span class="btn-main-text"><span class="wide-label">EXECUTE // </span>启动生图</span>
-                <span class="btn-sub-text">CTRL + ENTER</span>
-              </div>
-            </button>
-
-            <button id="trialBtn" type="button" class="btn-trial tactical-btn" disabled>
-              <div class="btn-icon-wrap">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="icon-sm">
-                  <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
-                </svg>
-              </div>
-              <div class="btn-text-wrap">
-                <span class="btn-main-text"><span class="wide-label">TRIAL // </span>试用生成</span>
-              </div>
-            </button>
-
-            <button id="resetBtn" type="button" class="btn-secondary tactical-btn" title="重置参数" aria-label="重置参数">
-              <span class="btn-icon-symbol">↺</span>
-              <span class="wide-label">重置参数</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- 试用状态与鸣谢（位于执行条下方，不占用吸底高度） -->
+        <!-- 试用状态与鸣谢（位于配置表单下方，不占用吸底高度） -->
         <div class="action-meta-footer">
           <div id="trialStatus" class="trial-status-bar acrylic-sub hidden">
             <div class="status-led led-amber"></div>
@@ -808,7 +775,7 @@
               </div>
               <button id="usageRefreshBtn" type="button" class="btn-secondary tactical-btn btn-sm">
                 <span class="btn-icon-symbol">↻</span>
-                <span>REFRESH</span>
+                <span>刷新</span>
               </button>
             </div>
           </div>
@@ -830,6 +797,39 @@
         </div>
       </section>
     </main>
+
+    <!-- 页面级吸底浮动执行控制条（跨全部卡片常驻可见，不阻挡表单与法典操作） -->
+    <div class="action-bar-container sticky-action-dock">
+      <div class="action-bar">
+        <button id="generateBtn" type="button" class="btn-primary btn-lg tactical-btn">
+          <div class="btn-icon-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="icon-sm">
+              <polygon points="5 3 19 12 5 21 5 3"/>
+            </svg>
+          </div>
+          <div class="btn-text-wrap">
+            <span class="btn-main-text"><span class="wide-label">EXECUTE // </span>启动生图</span>
+            <span class="btn-sub-text">CTRL + ENTER</span>
+          </div>
+        </button>
+
+        <button id="trialBtn" type="button" class="btn-trial tactical-btn" disabled>
+          <div class="btn-icon-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="icon-sm">
+              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+            </svg>
+          </div>
+          <div class="btn-text-wrap">
+            <span class="btn-main-text"><span class="wide-label">TRIAL // </span>试用生成</span>
+          </div>
+        </button>
+
+        <button id="resetBtn" type="button" class="btn-secondary tactical-btn" title="重置参数" aria-label="重置参数">
+          <span class="btn-icon-symbol">↺</span>
+          <span class="wide-label">重置参数</span>
+        </button>
+      </div>
+    </div>
   </div>
 
   <dialog id="settingsDialog" class="gallery-dialog settings-dialog" aria-labelledby="settingsTitle">

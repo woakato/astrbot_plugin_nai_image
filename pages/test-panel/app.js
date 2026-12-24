@@ -159,6 +159,11 @@
   let galleryRequest = 0;
   const GALLERY_PAGE_SIZE = 12;
   let activeLightbox = null;
+  let closingLightbox = null;
+  let galleryCopyTimer = null;
+  let galleryCopyDefaultHtml = "";
+  let galleryCleanupTimer = null;
+  let galleryCleanupListener = null;
   // 点数用量统计：当前窗口天数与后端快照
   let usageDays = 7;
   let usageData = null;
@@ -1683,16 +1688,36 @@
   }
 
   // ===== 图片放大灯箱（支持 Esc 关闭、× 按钮、多图 ←/→ 键盘与按钮切换） =====
-  function closeLightbox() {
+  function closeLightbox(immediate = false) {
+    if (closingLightbox) {
+      clearTimeout(closingLightbox.timer);
+      closingLightbox.el.remove();
+      closingLightbox = null;
+    }
     if (!activeLightbox) return;
     const { el, onKeyDown } = activeLightbox;
     document.removeEventListener("keydown", onKeyDown);
-    el.remove();
     activeLightbox = null;
+    const reducedMotion =
+      immediate ||
+      Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    if (reducedMotion) {
+      el.remove();
+      return;
+    }
+    el.setAttribute("aria-hidden", "true");
+    el.classList.add("is-closing");
+    const timer = setTimeout(() => {
+      el.remove();
+      if (closingLightbox && closingLightbox.el === el) {
+        closingLightbox = null;
+      }
+    }, 140);
+    closingLightbox = { el, timer };
   }
 
   function openLightbox(sourcesOrSrc, startIndex = 0) {
-    closeLightbox();
+    closeLightbox(true);
     const list = Array.isArray(sourcesOrSrc)
       ? sourcesOrSrc.map((item, i) =>
           typeof item === "string"
@@ -1826,6 +1851,7 @@
     els.customArtists.value = "";
     clearReferenceImage();
     els.refStrength.value = "0.7";
+    hasCachedRefMode = false;
     els.refMode.value =
       (panelConfig && panelConfig.openai_reference_mode) ||
       (defaultFormat === "openai" ? "director" : "vibe");
@@ -2080,6 +2106,15 @@
     });
     var openai = fmt === "openai";
     if (openai) {
+      if (
+        !hasCachedRefMode &&
+        panelConfig &&
+        panelConfig.openai_reference_mode &&
+        els.refMode &&
+        Array.from(els.refMode.options).some((o) => o.value === panelConfig.openai_reference_mode)
+      ) {
+        els.refMode.value = panelConfig.openai_reference_mode;
+      }
       show(els.refUploadWrap);
       show(els.refModeWrap);
       show(els.openaiSeedWrap);
@@ -2653,18 +2688,40 @@
     els.galleryDialog.close();
   }
 
+  function resetGalleryCopyFeedback() {
+    if (galleryCopyTimer) {
+      clearTimeout(galleryCopyTimer);
+      galleryCopyTimer = null;
+    }
+    if (!els.galleryCopyPrompt) return;
+    if (galleryCopyDefaultHtml && els.galleryCopyPrompt.innerHTML !== galleryCopyDefaultHtml) {
+      els.galleryCopyPrompt.innerHTML = galleryCopyDefaultHtml;
+    }
+    els.galleryCopyPrompt.classList.remove("is-copied", "is-copy-error");
+    els.galleryCopyPrompt.title = "复制提示词";
+    els.galleryCopyPrompt.setAttribute("aria-label", "复制提示词");
+  }
+
   async function loadGallery(offset = 0, focusName = "", previousPage = null) {
     const request = ++galleryRequest;
+    const keepExistingGrid =
+      els.galleryGrid.childElementCount > 0 &&
+      els.galleryViewer.classList.contains("hidden");
+    resetGalleryCopyFeedback();
     galleryOffset = offset;
     galleryItems = [];
     galleryIndex = -1;
     galleryCurrentImage = null;
     els.galleryTitle.textContent = "画廊";
-    els.galleryHint.textContent = "";
-    els.galleryStatus.textContent = "正在读取图片…";
-    els.galleryPageInfo.textContent = "";
+    if (!keepExistingGrid) {
+      els.galleryHint.textContent = "";
+      els.galleryStatus.textContent = "正在读取图片…";
+      els.galleryPageInfo.textContent = "";
+      els.galleryGrid.replaceChildren();
+    } else {
+      els.galleryGrid.classList.add("is-loading");
+    }
     els.galleryImageInfo.textContent = "";
-    els.galleryGrid.replaceChildren();
     els.galleryOriginal.removeAttribute("src");
     els.galleryDownload.removeAttribute("href");
     renderGalleryMetadata(null);
@@ -2672,7 +2729,11 @@
     hide(els.galleryDownload);
     hide(els.galleryDelete);
     hide(els.galleryViewer);
-    show(els.galleryStatus);
+    if (!keepExistingGrid) {
+      show(els.galleryStatus);
+    } else {
+      hide(els.galleryStatus);
+    }
     show(els.galleryGrid);
     show(els.galleryPager);
     if (els.gallerySearch?.parentElement?.parentElement) {
@@ -2716,6 +2777,7 @@
         : `共 ${galleryTotal} 张`;
       els.galleryHint.textContent = countText +
         (data.saving_enabled === false ? " · 图片历史保存已关闭" : "");
+      const fragment = document.createDocumentFragment();
       items.forEach((item, index) => {
         const article = document.createElement("article");
         article.className = "gallery-item";
@@ -2749,14 +2811,20 @@
         prompt.className = "gallery-item-prompt";
         prompt.textContent = item.prompt_preview || "提示词未记录";
         article.append(button, prompt, caption);
-        els.galleryGrid.appendChild(article);
+        fragment.appendChild(article);
       });
-      if (items.length) hide(els.galleryStatus);
-      else els.galleryStatus.textContent = galleryQuery
-        ? `未找到包含「${galleryQuery}」的图片`
-        : gallerySource
-          ? "该来源分类下暂无图片"
-          : "还没有已保存的图片";
+      els.galleryGrid.replaceChildren(fragment);
+      els.galleryGrid.classList.remove("is-loading");
+      if (items.length) {
+        hide(els.galleryStatus);
+      } else {
+        els.galleryStatus.textContent = galleryQuery
+          ? `未找到包含「${galleryQuery}」的图片`
+          : gallerySource
+            ? "该来源分类下暂无图片"
+            : "还没有已保存的图片";
+        show(els.galleryStatus);
+      }
       els.galleryPageInfo.textContent =
         `${Math.floor(galleryOffset / GALLERY_PAGE_SIZE) + 1} / ${Math.max(1, Math.ceil(galleryTotal / GALLERY_PAGE_SIZE))}`;
       els.galleryPrev.disabled = galleryOffset === 0;
@@ -2768,15 +2836,21 @@
       }
     } catch (err) {
       if (request === galleryRequest && els.galleryDialog.open) {
+        els.galleryGrid.replaceChildren();
         els.galleryStatus.textContent = `读取画廊失败：${err?.message || err}`;
+        show(els.galleryStatus);
       }
     } finally {
-      if (request === galleryRequest) els.galleryRefresh.disabled = false;
+      if (request === galleryRequest) {
+        els.galleryGrid.classList.remove("is-loading");
+        els.galleryRefresh.disabled = false;
+      }
     }
   }
 
   async function openGalleryImage(item, index, focusBack = true) {
     const request = ++galleryRequest;
+    resetGalleryCopyFeedback();
     galleryIndex = index;
     galleryCurrentImage = null;
     els.galleryTitle.textContent = "图片预览";
@@ -2925,21 +2999,72 @@
       loadUsageStats();
     });
     for (const key of rangeKeys) bindParameterRange(els[key], $(key + "Range"));
+    function cancelGalleryDomCleanup() {
+      if (galleryCleanupTimer !== null) {
+        clearTimeout(galleryCleanupTimer);
+        galleryCleanupTimer = null;
+      }
+      if (galleryCleanupListener) {
+        els.galleryDialog.removeEventListener("transitionend", galleryCleanupListener);
+        galleryCleanupListener = null;
+      }
+    }
+    function clearGalleryDom() {
+      resetGalleryCopyFeedback();
+      els.galleryGrid.classList.remove("is-loading");
+      syncGallerySourceFilterUI(false);
+      els.galleryImageInfo.textContent = "";
+      els.galleryOriginal.removeAttribute("src");
+      els.galleryDownload.removeAttribute("href");
+      renderGalleryMetadata(null);
+      els.galleryGrid.replaceChildren();
+    }
+    function scheduleGalleryDomCleanup() {
+      cancelGalleryDomCleanup();
+      const reducedMotion = Boolean(
+        window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      );
+      if (reducedMotion) {
+        if (!els.galleryDialog.open) clearGalleryDom();
+        return;
+      }
+      const finish = () => {
+        cancelGalleryDomCleanup();
+        if (!els.galleryDialog.open) clearGalleryDom();
+      };
+      galleryCleanupListener = (event) => {
+        if (event.target === els.galleryDialog && event.propertyName === "opacity") finish();
+      };
+      els.galleryDialog.addEventListener("transitionend", galleryCleanupListener);
+      galleryCleanupTimer = setTimeout(finish, 220);
+    }
     els.galleryBtn.addEventListener("click", () => {
-      if (!els.galleryDialog.open) els.galleryDialog.showModal();
+      cancelGalleryDomCleanup();
+      if (!els.galleryDialog.open) {
+        clearGalleryDom();
+        els.galleryDialog.showModal();
+      }
       loadGallery();
     });
     els.galleryClose.addEventListener("click", () => els.galleryDialog.close());
+    galleryCopyDefaultHtml = els.galleryCopyPrompt.innerHTML;
     els.galleryCopyPrompt.addEventListener("click", async () => {
       const prompt = els.galleryPrompt.dataset.value || "";
       if (!prompt) return;
+      resetGalleryCopyFeedback();
       try {
         await navigator.clipboard.writeText(prompt);
-        els.galleryStatus.textContent = "提示词已复制";
-        show(els.galleryStatus);
+        els.galleryCopyPrompt.classList.add("is-copied");
+        els.galleryCopyPrompt.textContent = "已复制 ✓";
+        els.galleryCopyPrompt.title = "提示词已复制";
+        els.galleryCopyPrompt.setAttribute("aria-label", "提示词已复制");
+        galleryCopyTimer = setTimeout(resetGalleryCopyFeedback, 1400);
       } catch {
-        els.galleryStatus.textContent = "复制失败，请检查浏览器剪贴板权限";
-        show(els.galleryStatus);
+        els.galleryCopyPrompt.classList.add("is-copy-error");
+        els.galleryCopyPrompt.textContent = "复制失败";
+        els.galleryCopyPrompt.title = "复制失败，请检查浏览器剪贴板权限";
+        els.galleryCopyPrompt.setAttribute("aria-label", "复制失败");
+        galleryCopyTimer = setTimeout(resetGalleryCopyFeedback, 1800);
       }
     });
     if (els.galleryApplyPrompt) {
@@ -3043,12 +3168,7 @@
       galleryPage = null;
       galleryIndex = -1;
       galleryCurrentImage = null;
-      syncGallerySourceFilterUI(false);
-      els.galleryImageInfo.textContent = "";
-      els.galleryOriginal.removeAttribute("src");
-      els.galleryDownload.removeAttribute("href");
-      renderGalleryMetadata(null);
-      els.galleryGrid.replaceChildren();
+      scheduleGalleryDomCleanup();
     });
     els.galleryDialog.addEventListener("click", (event) => {
       if (event.target !== els.galleryDialog) return;
@@ -3151,6 +3271,7 @@
     }
     if (els.refMode) {
       els.refMode.addEventListener("change", () => {
+        hasCachedRefMode = true;
         applyRefModeUI();
         renderRefGrid();
         saveCache();
